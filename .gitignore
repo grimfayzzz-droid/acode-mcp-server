@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+.mcp-clients.json
+mcp-clients.json
+.mcp/
+.mcp-web-targets.json
+.mcp-accounts.json
+.mcp-tokens.txt
+*.log
+*.tsbuildinfo
+.DS_Store
+.vitest/
+tmp/

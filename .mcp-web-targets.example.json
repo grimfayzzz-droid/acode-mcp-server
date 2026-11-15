@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "id": "my-site",
+      "name": "My Website",
+      "baseUrl": "https://example.com",
+      "allowedHosts": ["example.com", "www.example.com"],
+      "allowPrivateNetwork": false,
+      "maxRequestsPerMinute": 20,
+      "exposurePaths": [
+        "/.env",
+        "/.git/config",
+        "/.DS_Store",
+        "/server-status",
+        "/phpinfo.php",
+        "/backup.zip"
+      ],
+      "login": {
+        "path": "/login",
+        "contentType": "application/x-www-form-urlencoded",
+        "usernameField": "username",
+        "passwordField": "password",
+        "extraFields": {},
+        "successStatuses": [200],
+        "successBodyIncludes": "dashboard"
+      },
+      "credentials": {
+        "username": "audit-account",
+        "password": "replace-with-a-dedicated-test-account-password"
+      }
+    },
+    {
+      "id": "spa-api",
+      "name": "SPA with JSON login (bearer/JWT)",
+      "baseUrl": "https://app.example.com",
+      "allowedHosts": ["app.example.com"],
+      "allowPrivateNetwork": false,
+      "maxRequestsPerMinute": 20,
+      "exposurePaths": ["/.env", "/.git/config"],
+      "login": {
+        "path": "/api/auth/login",
+        "contentType": "application/json",
+        "usernameField": "email",
+        "passwordField": "password",
+        "extraFields": {},
+        "successStatuses": [200],
+        "tokenJsonPath": "data.accessToken"
+      },
+      "credentials": {
+        "username": "audit@example.com",
+        "password": "replace-with-a-dedicated-test-account-password"
+      },
+      "registration": {
+        "path": "/api/auth/register",
+        "contentType": "application/json",
+        "usernameField": "email",
+        "passwordField": "password",
+        "displayNameField": "displayName",
+        "extraFields": {},
+        "successStatuses": [200, 201],
+        "tokenJsonPath": "data.token",
+        "emailDomain": "example.com",
+        "emailPrefix": "audit",
+        "allowProvidedCredentials": true,
+        "autoLogin": true,
+        "maxAccountsPerDay": 3,
+        "maxAttemptsPerHour": 5,
+        "profiles": [
+          {
+            "id": "audit-profile-1",
+            "username": "audit-profile-1@example.com",
+            "password": "replace-with-a-dedicated-test-account-password",
+            "displayName": "Audit Profile 1"
+          }
+        ]
+      }
+    }
+  ]
+}
