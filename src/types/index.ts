@@ -3,6 +3,8 @@ import type { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/no
 import type { Express } from 'express';
 import type { Server as HttpServer } from 'node:http';
 import type { Logger } from 'pino';
+import type { ExecutionMonitor } from '../core/monitor.js';
+import type { ToolRegistry } from '../core/registry.js';
 
 export const PERMISSIONS = [
   'filesystem.read',
@@ -10,10 +12,16 @@ export const PERMISSIONS = [
   'filesystem.write',
   'project.inspect',
   'git.read',
+  'git.write',
   'database.inspect',
   'web.inspect',
   'web.session',
-  'web.register'
+  'web.register',
+  'web.diagnostics',
+  'security.assess',
+  'pentest.self',
+  'terminal.execute',
+  'system.inspect'
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -34,6 +42,12 @@ export type LogLevel =
   | 'debug'
   | 'trace'
   | 'silent';
+
+/** Interactive terminal dashboard mode. */
+export type TuiMode = 'auto' | 'on' | 'off';
+
+/** Human-readable console formatting when the TUI is disabled. */
+export type LogFormat = 'auto' | 'json' | 'pretty';
 
 export interface WorkspaceRootConfig {
   readonly id: string;
@@ -60,6 +74,17 @@ export type WebLoginContentType =
   | 'application/x-www-form-urlencoded'
   | 'application/json';
 
+/**
+ * Optional CSRF handshake performed before a form login. The server gets the
+ * login page first, stores its cookies, extracts one hidden field, and includes
+ * that value in the fixed login POST. No values are accepted from tool input.
+ */
+export interface WebLoginCsrfConfig {
+  readonly tokenField: string;
+  readonly sourcePath?: string;
+  readonly postField?: string;
+}
+
 export interface WebLoginConfig {
   readonly path: string;
   readonly contentType: WebLoginContentType;
@@ -74,6 +99,7 @@ export interface WebLoginConfig {
    * kept in memory only and is never returned by a tool.
    */
   readonly tokenJsonPath?: string;
+  readonly csrf?: WebLoginCsrfConfig;
 }
 
 export interface WebCredentials {
@@ -139,6 +165,10 @@ export interface AppConfig {
   readonly clients: readonly ClientDefinition[];
   readonly workspaces: readonly WorkspaceRootConfig[];
   readonly webTargets: readonly WebTargetConfig[];
+  /** Additional public hosts permitted for read-only web diagnostics. */
+  readonly webAllowedHosts: readonly string[];
+  readonly stdioClientId: string;
+  readonly stdioPermissions: readonly Permission[];
   readonly webAccountsFile: string;
   readonly requestSizeLimit: string;
   readonly requestSizeLimitBytes: number;
@@ -146,6 +176,12 @@ export interface AppConfig {
   readonly maxSessions: number;
   readonly logLevel: LogLevel;
   readonly shutdownTimeoutMs: number;
+  readonly tuiMode: TuiMode;
+  readonly logFormat: LogFormat;
+  readonly logFile: string;
+  readonly auditFile: string;
+  readonly tuiLogLines: number;
+  readonly tuiRefreshMs: number;
 }
 
 export interface HealthResponse {
@@ -168,6 +204,22 @@ export interface SessionRecord {
   lastActivityAt: number;
 }
 
+/** Read-only session projection safe for terminal display. */
+export interface SessionSummary {
+  readonly id: string;
+  readonly clientId: string;
+  readonly createdAt: number;
+  readonly lastActivityAt: number;
+}
+
+export type ServerUiStatus = 'starting' | 'running' | 'stopping' | 'stopped';
+
+/** Optional terminal dashboard handle attached by the CLI entrypoint. */
+export interface RunningServerUi {
+  setStatus(status: ServerUiStatus): void;
+  stop(): Promise<void>;
+}
+
 export interface AuthenticatedRequestContext {
   readonly authInfo: AuthInfo;
   readonly client: AuthenticatedClient;
@@ -177,17 +229,25 @@ export interface McpAppContext {
   readonly app: Express;
   readonly close: () => Promise<void>;
   readonly getActiveSessionCount: () => number;
+  readonly getSessionSnapshot: () => readonly SessionSummary[];
+  readonly monitor: ExecutionMonitor;
+  readonly registry: ToolRegistry;
 }
 
 export interface RunningMcpServer {
   readonly config: AppConfig;
   readonly logger: Logger;
   readonly httpServer: HttpServer;
+  readonly monitor: ExecutionMonitor;
+  readonly registry: ToolRegistry;
   readonly address: {
     readonly host: string;
     readonly port: number;
     readonly url: string;
     readonly healthUrl: string;
   };
+  readonly getSessionSnapshot: () => readonly SessionSummary[];
   readonly shutdown: (reason?: string) => Promise<void>;
+  readonly startedAt: number;
+  readonly ui?: RunningServerUi;
 }

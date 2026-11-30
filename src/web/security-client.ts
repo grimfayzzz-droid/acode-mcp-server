@@ -47,6 +47,7 @@ export type WebToolErrorCode =
   | 'request_failed'
   | 'login_not_configured'
   | 'credentials_missing'
+  | 'csrf_token_missing'
   | 'not_authenticated'
   | 'exposure_not_configured';
 
@@ -713,7 +714,28 @@ export class WebSecurityService {
 
     const targetId = target.id;
     const url = this.buildUrl(target, login.path);
-    const { body, contentType } = buildLoginBody(login, credentials);
+    let dynamicFields: Record<string, string> = {};
+
+    if (login.csrf) {
+      const csrfUrl = this.buildUrl(target, login.csrf.sourcePath ?? login.path);
+      this.consumeRate(target, clientId, targetId);
+      const page = await this.execute(target, clientId, csrfUrl, {
+        method: 'GET',
+        storeCookies: true,
+        followRedirects: true
+      });
+      const token = extractFormToken(page.body.toString('utf8'), login.csrf.tokenField);
+      if (!token) {
+        this.sessions.delete(`${clientId}:${targetId}`);
+        throw new WebToolError(
+          'csrf_token_missing',
+          `CSRF field "${login.csrf.tokenField}" was not found on the login form`
+        );
+      }
+      dynamicFields = { [login.csrf.postField ?? login.csrf.tokenField]: token };
+    }
+
+    const { body, contentType } = buildLoginBody(login, credentials, dynamicFields);
     this.consumeRate(target, clientId, targetId);
 
     const snapshot = await this.execute(target, clientId, url, {
@@ -1185,13 +1207,36 @@ function encodeBody(
 
 function buildLoginBody(
   login: WebLoginConfig,
-  credentials: WebCredentials
+  credentials: WebCredentials,
+  dynamicFields: Readonly<Record<string, string>> = {}
 ): { body: string; contentType: string } {
   return encodeBody(login.contentType, {
     ...login.extraFields,
+    ...dynamicFields,
     [login.usernameField]: credentials.username,
     [login.passwordField]: credentials.password
   });
+}
+
+function readAttribute(tag: string, attribute: string): string | undefined {
+  const escaped = attribute.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`\\b${escaped}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, 'i').exec(tag);
+  return match?.[2];
+}
+
+/** Extracts one hidden form field from a bounded login page. Never returns script data. */
+function extractFormToken(html: string, field: string): string | undefined {
+  const tags = html.match(/<input\b[^>]*>/gi)?.slice(0, 500) ?? [];
+  for (const tag of tags) {
+    if (readAttribute(tag, 'name') !== field) {
+      continue;
+    }
+    const value = readAttribute(tag, 'value');
+    if (value && value.length > 0 && value.length <= 512) {
+      return value;
+    }
+  }
+  return undefined;
 }
 
 function buildRegistrationBody(

@@ -23,7 +23,12 @@
         "passwordField": "password",
         "extraFields": {},
         "successStatuses": [200],
-        "successBodyIncludes": "dashboard"
+        "successBodyIncludes": "dashboard",
+        "csrf": {
+          "tokenField": "_csrf",
+          "sourcePath": "/login",
+          "postField": "_csrf"
+        }
       },
       "credentials": {
         "username": "audit-account",

@@ -18,10 +18,12 @@ const REDACTED_PATHS = [
   'token',
   'tokenHash',
   'bearerToken',
+  'password',
   'MCP_BEARER_TOKEN',
   '*.token',
   '*.tokenHash',
   '*.bearerToken',
+  '*.password',
   '*.authorization'
 ];
 

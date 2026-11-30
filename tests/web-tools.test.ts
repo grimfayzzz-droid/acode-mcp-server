@@ -42,6 +42,11 @@ const SESSION_ONLY_PERMISSIONS: readonly Permission[] = [
 const LOGIN_USER = 'security-tester';
 const LOGIN_PASSWORD = 'correct-horse-battery-staple';
 const SESSION_COOKIE_VALUE = 'session-value-do-not-leak';
+const CSRF_USER = 'csrf-tester';
+const CSRF_PASSWORD = 'csrf-test-password';
+const CSRF_TOKEN_VALUE = 'csrf-token-fixed-for-test';
+const CSRF_SESSION_COOKIE = 'csrf-session-value';
+const CSRF_AUTH_COOKIE = 'csrf-auth-value';
 const TOKEN_USER = 'token-user@example.com';
 const TOKEN_PASSWORD = 'token-user-password';
 const BEARER_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.bearer-value-do-not-leak.signature';
@@ -53,6 +58,57 @@ function startTargetServer(): Promise<Server> {
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+    if (url.pathname === '/csrf-login') {
+      if (req.method === 'GET') {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'set-cookie': `csrf_sid=${CSRF_SESSION_COOKIE}; Path=/`
+        });
+        res.end(
+          `<form method="post"><input type="hidden" name="_csrf" value="${CSRF_TOKEN_VALUE}">` +
+            '<input name="role" value="SISWA"></form>'
+        );
+        return;
+      }
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+        req.on('end', () => {
+          const params = new URLSearchParams(body);
+          const cookie = req.headers.cookie ?? '';
+          const valid =
+            params.get('username') === CSRF_USER &&
+            params.get('password') === CSRF_PASSWORD &&
+            params.get('_csrf') === CSRF_TOKEN_VALUE &&
+            params.get('role') === 'SISWA' &&
+            cookie.includes(`csrf_sid=${CSRF_SESSION_COOKIE}`);
+          if (valid) {
+            res.writeHead(302, {
+              location: '/csrf-dashboard',
+              'set-cookie': `csrf_auth=${CSRF_AUTH_COOKIE}; HttpOnly; Path=/`
+            });
+            res.end();
+            return;
+          }
+          res.writeHead(419, { 'content-type': 'text/html' });
+          res.end('<h1>CSRF mismatch</h1>');
+        });
+        return;
+      }
+    }
+
+    if (url.pathname === '/csrf-dashboard') {
+      const cookie = req.headers.cookie ?? '';
+      if (!cookie.includes(`csrf_auth=${CSRF_AUTH_COOKIE}`)) {
+        res.writeHead(401, { 'content-type': 'text/html' });
+        res.end('<h1>Unauthorized</h1>');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<html><title>Dashboard Siswa</title><body>Dashboard Siswa</body></html>');
+      return;
+    }
 
     if (url.pathname === '/login' && req.method === 'POST') {
       let body = '';
@@ -266,6 +322,28 @@ describe('Web security assessment tools', () => {
             credentials: { username: LOGIN_USER, password: LOGIN_PASSWORD }
           },
           {
+            id: 'csrf-site',
+            name: 'CSRF form site',
+            baseUrl: targetBaseUrl,
+            allowPrivateNetwork: true,
+            maxRequestsPerMinute: 60,
+            exposurePaths: [],
+            login: {
+              path: '/csrf-login',
+              contentType: 'application/x-www-form-urlencoded',
+              usernameField: 'username',
+              passwordField: 'password',
+              extraFields: { role: 'SISWA' },
+              successStatuses: [200],
+              csrf: {
+                tokenField: '_csrf',
+                sourcePath: '/csrf-login',
+                postField: '_csrf'
+              }
+            },
+            credentials: { username: CSRF_USER, password: CSRF_PASSWORD }
+          },
+          {
             id: 'blocked-private',
             baseUrl: 'http://127.0.0.1:9',
             allowPrivateNetwork: false
@@ -465,6 +543,27 @@ describe('Web security assessment tools', () => {
     expect(dashboard.data.status).toBe(200);
     expect(dashboard.data.preview).toContain('Dashboard area');
     expect(JSON.stringify(dashboard.data)).not.toContain(SESSION_COOKIE_VALUE);
+  });
+
+  it('performs a CSRF handshake before a form login and reuses the session', async () => {
+    const login = readToolResult(
+      await callTool(running!, WEB_TOKEN, webSessionId, 'web_login', { target: 'csrf-site' }, 610)
+    );
+    expect(login.isError).toBe(false);
+    expect(login.data).toMatchObject({ success: true, sessionSaved: true, authMode: 'cookie' });
+    expect(login.data.cookieNames).toContain('csrf_auth');
+    expect(JSON.stringify(login.data)).not.toContain(CSRF_TOKEN_VALUE);
+    expect(JSON.stringify(login.data)).not.toContain(CSRF_AUTH_COOKIE);
+
+    const dashboard = readToolResult(
+      await callTool(running!, WEB_TOKEN, webSessionId, 'web_fetch', {
+        target: 'csrf-site',
+        path: '/csrf-dashboard'
+      }, 611)
+    );
+    expect(dashboard.isError).toBe(false);
+    expect(dashboard.data.status).toBe(200);
+    expect(dashboard.data.preview).toContain('Dashboard Siswa');
   });
 
   it('captures a JSON bearer token and uses it for authenticated fetches', async () => {

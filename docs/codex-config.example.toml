@@ -1,0 +1,11 @@
+[mcp_servers.acode-http]
+url = "http://127.0.0.1:3333/mcp"
+bearer_token_env_var = "MCP_BEARER_TOKEN"
+
+[mcp_servers.acode-stdio]
+command = "node"
+args = ["/absolute/path/to/acode-mcp-server/dist/stdio.js"]
+
+[mcp_servers.acode-stdio.env]
+MCP_STDIO_CLIENT_ID = "opencode"
+MCP_STDIO_PERMISSIONS = "filesystem.read,filesystem.search,project.inspect,web.inspect,web.diagnostics,security.assess,system.inspect,git.read"

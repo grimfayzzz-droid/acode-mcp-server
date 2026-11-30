@@ -6,6 +6,7 @@ import {
   readdir,
   realpath,
   stat,
+  unlink,
   writeFile
 } from 'node:fs/promises';
 import { realpathSync, statSync } from 'node:fs';
@@ -95,6 +96,25 @@ export interface WriteFileResult {
 export interface GitStatusResult {
   readonly workspace: string;
   readonly status: string;
+  readonly truncated: boolean;
+}
+
+export interface FileMetadataResult {
+  readonly workspace: string;
+  readonly path: string;
+  readonly type: DirectoryEntry['type'];
+  readonly sizeBytes: number;
+  readonly modifiedAt: string;
+  readonly mode: string;
+}
+
+export interface DirectoryInfoResult {
+  readonly workspace: string;
+  readonly path: string;
+  readonly files: number;
+  readonly directories: number;
+  readonly symlinks: number;
+  readonly totalBytes: number;
   readonly truncated: boolean;
 }
 
@@ -434,6 +454,108 @@ export class WorkspaceService {
       workspace: workspace.id,
       status: result.output,
       truncated: result.truncated
+    };
+  }
+
+  /** Safe read path resolver shared by project and developer services. */
+  async resolveSafePath(workspaceId: string, relativePath: string): Promise<string> {
+    const workspace = this.resolveWorkspace(workspaceId);
+    return (await this.resolveExistingPath(workspace, relativePath)).absolutePath;
+  }
+
+  /** Safe write path resolver shared by project and developer services. */
+  async resolveSafeWritablePath(workspaceId: string, relativePath: string): Promise<string> {
+    const workspace = this.resolveWorkspace(workspaceId);
+    return (await this.resolveWritablePath(workspace, relativePath)).absolutePath;
+  }
+
+  async createTextFile(workspaceId: string, relativePath: string, content: string): Promise<WriteFileResult> {
+    this.requirePermission('filesystem.write');
+    const workspace = this.resolveWorkspace(workspaceId);
+    const bytes = Buffer.byteLength(content, 'utf8');
+    if (bytes > MAX_WRITE_BYTES) {
+      throw new WorkspaceError('file_too_large', `Write exceeds ${MAX_WRITE_BYTES} byte limit`);
+    }
+    const resolved = await this.resolveWritablePath(workspace, relativePath);
+    try {
+      await lstat(resolved.absolutePath);
+      throw new WorkspaceError('file_exists', 'File already exists; use write to replace it');
+    } catch (error) {
+      if (error instanceof WorkspaceError) throw error;
+      if (!isMissing(error)) throw error;
+    }
+    await writeFile(resolved.absolutePath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    return { workspace: workspace.id, path: resolved.relativePath, bytes };
+  }
+
+  async deleteFile(workspaceId: string, relativePath: string, confirmed: boolean): Promise<{ workspace: string; path: string; deleted: true }> {
+    this.requirePermission('filesystem.write');
+    if (confirmed !== true) {
+      throw new WorkspaceError('confirmation_required', 'Deletion requires confirm: true');
+    }
+    const workspace = this.resolveWorkspace(workspaceId);
+    const resolved = await this.resolveExistingPath(workspace, relativePath);
+    const stats = await lstat(resolved.absolutePath);
+    if (!stats.isFile() || stats.isSymbolicLink()) {
+      throw new WorkspaceError('path_not_file', 'Only regular files can be deleted');
+    }
+    await unlink(resolved.absolutePath);
+    return { workspace: workspace.id, path: resolved.relativePath, deleted: true };
+  }
+
+  async fileMetadata(workspaceId: string, relativePath: string): Promise<FileMetadataResult> {
+    this.requirePermission('filesystem.read');
+    const workspace = this.resolveWorkspace(workspaceId);
+    const resolved = await this.resolveExistingPath(workspace, relativePath);
+    const stats = await lstat(resolved.absolutePath);
+    return {
+      workspace: workspace.id,
+      path: resolved.relativePath,
+      type: entryType(stats.isFile(), stats.isDirectory(), stats.isSymbolicLink()),
+      sizeBytes: stats.size,
+      modifiedAt: stats.mtime.toISOString(),
+      mode: (stats.mode & 0o777).toString(8).padStart(3, '0')
+    };
+  }
+
+  async directoryInfo(workspaceId: string, relativePath = ''): Promise<DirectoryInfoResult> {
+    this.requirePermission('filesystem.read');
+    const workspace = this.resolveWorkspace(workspaceId);
+    const resolved = await this.resolveExistingPath(workspace, relativePath);
+    const dirents = await readdir(resolved.absolutePath, { withFileTypes: true });
+    let files = 0;
+    let directories = 0;
+    let symlinks = 0;
+    let totalBytes = 0;
+    let truncated = false;
+
+    for (const entry of dirents) {
+      if (entry.isSymbolicLink()) {
+        symlinks += 1;
+      } else if (entry.isDirectory()) {
+        directories += 1;
+      } else if (entry.isFile()) {
+        files += 1;
+        try {
+          totalBytes += (await stat(join(resolved.absolutePath, entry.name))).size;
+        } catch {
+          // A file removed during inspection is simply skipped.
+        }
+      }
+      if (files + directories + symlinks > 5000) {
+        truncated = true;
+        break;
+      }
+    }
+
+    return {
+      workspace: workspace.id,
+      path: resolved.relativePath || '.',
+      files,
+      directories,
+      symlinks,
+      totalBytes,
+      truncated
     };
   }
 

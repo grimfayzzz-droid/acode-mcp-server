@@ -1,34 +1,24 @@
-# Acode MCP Server (Phase 02 — Hybrid Multi-Client Foundation)
+# Acode Cyber Operations & Developer Command Center
 
-A lightweight, security-hardened local **Model Context Protocol (MCP)** server built with **Node.js 22**, **TypeScript**, and the official **MCP TypeScript SDK v2** using **Streamable HTTP** transport exclusively. It runs locally inside **Acode's Alpine Linux terminal on Android (ARM64 / aarch64, musl libc)** and supports multiple independent MCP clients (for example **OpenAI Codex CLI** and **OpenCode**) over one shared, permission-scoped workspace.
+A local **Model Context Protocol (MCP)** server built with **Node.js 22**, **TypeScript**, and the official **MCP TypeScript SDK v2**. It runs inside **Acode's Alpine Linux terminal on Android (ARM64 / aarch64, musl libc)** and exposes the same unified tool surface over **Streamable HTTP** (multi-client, Bearer-authenticated) or **STDIO** (single configured client). It combines workspace access, developer commands, web diagnostics, authorized security assessments, system diagnostics, a local self-pentest, and an interactive terminal command center.
 
-> **Scope Notice (Phase 02):** This release delivers the Hybrid Multi-Client foundation: independent per-client authentication and sessions, a shared workspace layer, a permission model, audited workspace tools, health checks, tests, graceful shutdown, and an optional non-destructive website security-assessment module. Destructive operations, arbitrary shell execution, and exploit payloads are intentionally excluded. The default permission set is read-only.
+> **Scope notice:** Both transports share one tool registry, one execution engine, one permission model, and one event monitor. Mutating operations are opt-in per permission: `filesystem.write`, `git.write`, and `terminal.execute` are not default, and `file_delete` additionally requires `confirm: true`. There is no arbitrary shell, exploit payload delivery, brute-force/fuzzing, or external traffic to undeclared hosts. HTTP default permissions are read-only; the STDIO default is a broader read/diagnostic set described below.
 
 ---
 
 ## 1. Architecture
 
-`acode-mcp-server` separates transport, authentication, authorization, workspace access, and lifecycle into focused modules:
+There is **one tool surface** for both transports. `src/core/services.ts` builds a single `ServiceBundle` per process (config, clients, workspaces, web services, audit, monitor, registry, command/process registries, destination policy) and derives a per-client `ToolServices` view. `src/core/registry.ts` installs every tool through one `ToolRegistry` wrapper, and `src/core/monitor.ts` gives every invocation one operation id and lifecycle stream. HTTP and STDIO only differ in how a client identity is established; they call the same `installAllTools()` path, so schemas, permissions, audit records, timeouts, and terminal views stay identical.
 
-- **`src/config/env.ts`** — Loads `.env` (non-overriding) and validates environment variables with **Zod**, including per-client definitions, the clients file, and workspace roots. Fail-fast errors never echo secrets.
-- **`src/config/version.ts`** — Reads the service version from `package.json` as the single source of truth (no hardcoded version drift).
-- **`src/config/security.ts`** — Enforces loopback host restrictions, parses byte limits (capped at `10mb`), validates token strength, and attaches defensive HTTP headers.
-- **`src/auth/tokens.ts`** — SHA-256 token hashing and constant-time digest comparison helpers.
-- **`src/auth/client-registry.ts`** — Per-client identity registry keyed by token hash, with in-memory `revoke` and `rotateTokenHash` hooks. Raw tokens are never stored.
-- **`src/middleware/auth.ts`** — Bearer authentication middleware that resolves the presented token to a client identity and attaches it to the request. Returns RFC 6750 `WWW-Authenticate` challenges on failure.
-- **`src/workspace/workspace-service.ts`** — Shared workspace registry and service. Enforces per-client workspace authorization, lexical + `realpath` containment, symlink-escape checks, bounded reads/listings/searches/writes, project inspection, and fixed-argument read-only `git status`.
-- **`src/tools/workspace-tools.ts`** — Registers only the tools a client's permissions allow, so a read-only client never even sees write/git tool definitions. Every call is audited.
-- **`src/config/web-targets.ts`** — Loads and validates the optional website targets file (allowlisted hosts, login endpoint, optional registration endpoint, stored credentials, fixed exposure paths). Secrets never appear in validation errors.
-- **`src/web/security-client.ts`** — Guard-railed outbound HTTP client for the optional web assessment tools: host allowlist, private-network blocking (with per-target opt-in), redirect/size/timeout/rate bounds, in-memory cookie/bearer sessions, and TLS inspection.
-- **`src/web/security-analysis.ts`** — Heuristic, non-destructive review of HTTPS/TLS, security headers, cookie flags, CORS, and version disclosure, plus a weighted score.
-- **`src/web/account-store.ts`** — Atomic local `0600` store for test accounts created by `web_register`; passwords are never returned by tools.
-- **`src/tools/web-tools.ts`** — Registers the `web_*` tools only for clients holding `web.inspect` / `web.session` / `web.register`; no arbitrary request or write tool exists.
-- **`src/audit/audit-logger.ts`** — Structured audit trail recording client identity, session identity, operation, workspace, result, duration, and error code. Tokens, token hashes, and file contents are never logged.
-- **`src/utils/logger.ts`** — Structured JSON logging with **Pino** and automatic header/token redaction (`Authorization`, `token`, `tokenHash`, `bearerToken`, `MCP_BEARER_TOKEN`), without worker-thread transports.
-- **`src/utils/errors.ts`** — Centralized Express error/404 handlers returning sanitized JSON / JSON-RPC 2.0 errors with zero stack-trace leakage.
-- **`src/transport/http.ts`** — One `McpServer` + `NodeStreamableHTTPServerTransport` per session, bound to the authenticated client identity. Enforces session ownership (one client cannot use another client's session id), bounded session capacity, and idle TTL reaping.
-- **`src/app.ts`** — Composes `createMcpExpressApp` (localhost `Host`/`Origin` DNS-rebinding guards), request size limits, `/health`, auth middleware, MCP router, and error handlers.
-- **`src/server.ts`** — Binds to `127.0.0.1:3333` by default, configures HTTP timeouts, and handles `SIGINT` / `SIGTERM` graceful shutdown.
+- **Unified core** — `src/core/services.ts` (shared bundle + per-client view + single installer), `src/core/registry.ts` (one registry, metadata from `_meta`, 180 s default invocation timeout), `src/core/monitor.ts` (invoke/running/progress/completed/failed events with sanitized detail and bounded history), `src/core/command-runner.ts` + `src/core/background-processes.ts` (allowlisted, shell-free child processes with tracking), and `src/tools/tool-helpers.ts` (audited wrapper).
+- **HTTP transport** — `src/app.ts` composes loopback `Host`/`Origin` guards, request limits, `/health`, Bearer auth, and error handlers; `src/transport/http.ts` creates one `McpServer` + `NodeStreamableHTTPServerTransport` per session with owner checks, capacity limits, and TTL reaping; `src/server.ts` owns bind/ready/shutdown and the terminal runtime.
+- **STDIO transport** — `src/stdio.ts` serves MCP on stdout with all logs on stderr. The identity comes from `MCP_STDIO_CLIENT_ID` / `MCP_STDIO_PERMISSIONS`; there is no Bearer token and no interactive TUI on the stdio stream.
+- **Config & auth** — `src/config/env.ts` (Zod validation, non-overriding `.env`, fail-fast errors without secrets), `src/config/version.ts`, `src/config/security.ts`, `src/auth/tokens.ts` (SHA-256 + constant-time compare), `src/auth/client-registry.ts`, `src/middleware/auth.ts`, and `src/config/web-targets.ts`.
+- **Security model** — one shared `DestinationPolicy` (`src/web/destination.ts`) for host allowlists/SSRF checks, `src/web/security-client.ts` for configured-target sessions, and `src/workspace/workspace-service.ts` for workspace containment, bounded I/O, and fixed-argument git.
+- **Tool modules** — `src/tools/workspace-tools.ts`, `web-tools.ts`, `developer-tools.ts`, `web-diagnostics-tools.ts`, `security-tools.ts`, `system-tools.ts`, and `pentest-tools.ts`; supporting services live in `src/developer/project-inspector.ts`, `src/web/web-diagnostics.ts`, `src/pentest/assessments.ts`, and `src/pentest/self-pentest.ts`.
+- **Audit & logging** — `src/audit/audit-logger.ts`, `src/utils/logger.ts` (Pino redaction), `src/logging/log-files.ts` (`0600` NDJSON rotation), `src/logging/log-router.ts`, and `src/logging/runtime.ts` (dashboard/command center lifecycle).
+- **Terminal UI** — `src/ui/command-center.ts` (five views driven by the real registry/monitor), plus `dashboard.ts`, `event-store.ts`, `log-format.ts`, `startup-animation.ts`, `terminal.ts`, and `theme.ts`.
+- **Errors** — `src/utils/errors.ts` returns sanitized JSON / JSON-RPC 2.0 errors with no stack traces.
 
 ### Directory Layout
 
@@ -37,6 +27,7 @@ acode-mcp-server/
 ├── src/
 │   ├── app.ts
 │   ├── server.ts
+│   ├── stdio.ts
 │   ├── audit/
 │   │   └── audit-logger.ts
 │   ├── auth/
@@ -47,41 +38,87 @@ acode-mcp-server/
 │   │   ├── security.ts
 │   │   ├── version.ts
 │   │   └── web-targets.ts
+│   ├── core/
+│   │   ├── background-processes.ts
+│   │   ├── command-runner.ts
+│   │   ├── monitor.ts
+│   │   ├── registry.ts
+│   │   └── services.ts
+│   ├── developer/
+│   │   └── project-inspector.ts
+│   ├── logging/
+│   │   ├── log-files.ts
+│   │   ├── log-router.ts
+│   │   └── runtime.ts
 │   ├── middleware/
 │   │   └── auth.ts
+│   ├── pentest/
+│   │   ├── assessments.ts
+│   │   └── self-pentest.ts
 │   ├── tools/
+│   │   ├── developer-tools.ts
+│   │   ├── pentest-tools.ts
+│   │   ├── security-tools.ts
+│   │   ├── system-tools.ts
+│   │   ├── tool-helpers.ts
+│   │   ├── web-diagnostics-tools.ts
 │   │   ├── web-tools.ts
 │   │   └── workspace-tools.ts
 │   ├── transport/
 │   │   └── http.ts
+│   ├── types/
+│   │   └── index.ts
 │   ├── ui/
-│   │   └── startup-animation.ts
+│   │   ├── command-center.ts
+│   │   ├── dashboard.ts
+│   │   ├── event-store.ts
+│   │   ├── log-format.ts
+│   │   ├── startup-animation.ts
+│   │   ├── terminal.ts
+│   │   └── theme.ts
 │   ├── utils/
 │   │   ├── errors.ts
 │   │   └── logger.ts
 │   ├── web/
+│   │   ├── account-store.ts
+│   │   ├── destination.ts
 │   │   ├── security-analysis.ts
-│   │   └── security-client.ts
-│   ├── workspace/
-│   │   └── workspace-service.ts
-│   └── types/
-│       └── index.ts
+│   │   ├── security-client.ts
+│   │   └── web-diagnostics.ts
+│   └── workspace/
+│       └── workspace-service.ts
 ├── tests/
 │   ├── auth.test.ts
+│   ├── command-policy.test.ts
+│   ├── compat.test.ts
 │   ├── config.test.ts
+│   ├── developer-tools.test.ts
 │   ├── health.test.ts
+│   ├── logging.test.ts
 │   ├── mcp.test.ts
+│   ├── monitor-registry.test.ts
 │   ├── multi-client.test.ts
 │   ├── multiclient-config.test.ts
+│   ├── pentest-tools.test.ts
 │   ├── server.test.ts
 │   ├── startup-animation.test.ts
 │   ├── support.ts
+│   ├── tui.test.ts
+│   ├── web-diagnostics.test.ts
 │   ├── web-tools.test.ts
 │   └── workspace.test.ts
 ├── scripts/
+│   ├── account-admin.mjs
 │   ├── client-admin.mjs
 │   ├── generate-token.mjs
+│   ├── mcp-compat-probe.mjs
+│   ├── self-pentest.ts
 │   └── verify-runtime.ts
+├── docs/
+│   ├── codex-config.example.toml
+│   ├── command-center.md
+│   ├── opencode-config.example.json
+│   └── tool-catalog.md
 ├── .env.example
 ├── .gitignore
 ├── .mcp-web-targets.example.json
@@ -134,15 +171,26 @@ cp .env.example .env
 | `MCP_BEARER_TOKEN` | *(optional)* | Legacy single-token secret. Required unless a clients file defines at least one client. |
 | `MCP_LEGACY_CLIENT_ID` | `codex-cli` | Client id assigned to the legacy token (always read-only) |
 | `MCP_CLIENTS_FILE` | auto-detect | Path to a JSON clients file. If unset, `./.mcp-clients.json` is used when present. |
-| `MCP_WEB_TARGETS_FILE` | auto-detect | Path to the optional JSON web targets file. If unset, `./.mcp-web-targets.json` is used when present. No web tools are registered without it. |
+| `MCP_STDIO_CLIENT_ID` | `opencode` | Client id used by `src/stdio.ts` (no Bearer token on stdio). |
+| `MCP_STDIO_PERMISSIONS` | read/diagnostic set | Comma-separated permissions for the stdio client. Default: `filesystem.read,filesystem.search,project.inspect,web.inspect,web.diagnostics,security.assess,system.inspect,git.read`. No write/execute/session permissions by default. |
+| `MCP_WEB_TARGETS_FILE` | auto-detect | Path to the optional JSON web targets file. If unset, `./.mcp-web-targets.json` is used when present. The `web_*` target tools are not registered without it. |
+| `MCP_WEB_ALLOWED_HOSTS` | *(empty)* | Comma-separated public hosts allowed for web diagnostics and security assessments in addition to web target hosts (`api.osv.dev` is always allowed for dependency checks). Private/loopback/metadata hosts are skipped. |
 | `MCP_ACCOUNTS_FILE` | `./.mcp-accounts.json` | Local `0600` store for accounts created by `web_register`. Contains test passwords so `web_login` can reuse them; never committed or returned by tools. |
 | `MCP_WORKSPACE_ROOTS` | `default=.` | Comma-separated `id=path` workspace roots. A single bare path is named `default`. `/` is rejected. |
 | `MCP_REQUEST_SIZE_LIMIT` | `1mb` | Max HTTP JSON body size (`b`, `kb`, `mb`, max `10mb`) |
 | `MCP_SESSION_TTL_MS` | `1800000` | Idle MCP session expiration in milliseconds (`30 min`) |
 | `MCP_MAX_SESSIONS` | `32` | Maximum concurrent MCP sessions |
 | `LOG_LEVEL` | `info` | Pino level (`fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`) |
+| `MCP_TUI` | `auto` | Terminal dashboard: `auto` (interactive TTY, viewport ≥ 60×18), `on`, or `off` |
+| `MCP_LOG_FORMAT` | `auto` | Console format when the dashboard is inactive: `auto`, `pretty`, or `json`. Non-TTY output is always NDJSON. |
+| `MCP_LOG_FILE` | `.mcp/logs/server.ndjson` | Append-only NDJSON server log (`0600`, ~5 MiB rotation, 3 backups) |
+| `MCP_AUDIT_FILE` | `.mcp/logs/audit.ndjson` | Dedicated NDJSON audit trail (`0600`, same rotation) |
+| `MCP_TUI_LOG_LINES` | `8` | Activity rows kept in the dashboard (`3`–`20`) |
+| `MCP_TUI_REFRESH_MS` | `150` | Dashboard refresh interval in milliseconds (`100`–`1000`) |
 | `MCP_STARTUP_ANIMATION` | `auto` | Cosmetic boot animation by `npm start`: `auto` (TTY only), `on`, or `off` |
 | `SHUTDOWN_TIMEOUT_MS` | `5000` | Graceful shutdown force-close timeout in milliseconds |
+
+The terminal layer also reads `NO_COLOR=1` (no ANSI color), `MCP_ASCII=1` (ASCII frame characters), `CI=1` / `TERM=dumb` (disable interactive rendering), and `COLUMNS` / `LINES` (viewport fallback when stdout is not a TTY). These are display switches, not Zod-validated app config; they are listed as comments in `.env.example`.
 
 ---
 
@@ -186,15 +234,83 @@ cp .env.example .env
   ready · Ctrl+C to stop · MCP_STARTUP_ANIMATION=off to disable
 ```
 
-On `SIGINT`/`SIGTERM` the server completes its graceful shutdown first, then prints a matching power-off sequence (`Stopped Acode MCP Server.`, `Reached target Power-Off.`) with uptime. It is cosmetic only and never changes the exit code or shutdown timing.
+Startup is split into two truthful phases:
+
+1. **Boot phase** (before the listener binds) — GRUB/kernel lines, `[  OK  ]` service steps, boot targets, progress bar, and a `Started Acode MCP Server.` line. It never claims the service is already serving.
+2. **Ready phase** (after `listen()` succeeds) — the MOTD/neofetch banner above, or, when the terminal dashboard is active, the dashboard header itself. The `active (running)` status therefore only appears once the port is actually accepting connections.
+
+On `SIGINT`/`SIGTERM` the server completes its graceful shutdown first, restores the cursor and leaves the alternate screen, then prints a matching power-off sequence (`Stopped Acode MCP Server.`, `Reached target Power-Off.`) with uptime. It is cosmetic only and never changes the exit code or shutdown timing; a clean Ctrl+C exits with code `0`.
 
 - `MCP_STARTUP_ANIMATION=auto` (default) — only when stdout is a real TTY; automatically off in CI, tests, `TERM=dumb`, and piped/background output, so structured JSON logs are never polluted.
 - `MCP_STARTUP_ANIMATION=on` — force the animation (plain text, no ANSI or `\r`, when not a TTY).
 - `MCP_STARTUP_ANIMATION=off` — disable both boot and power-off animations.
 - `NO_COLOR=1` keeps the animation but disables ANSI colors.
 - The wide neofetch/MOTD banner is used at 66 columns or more; narrower terminals get a compact 4-line layout.
+- If Ctrl+C arrives during the boot animation, the cursor is restored before exit.
 
-The animation is purely cosmetic and runs before the server binds; it does not change logging, timing, or protocol behavior.
+### 4.2 Terminal Dashboard & Structured Logging
+
+When stdout is a real interactive TTY, `MCP_TUI=auto` replaces the scrollback log stream with a live, Ubuntu/Kali-style dashboard on the alternate screen. It redraws only changed rows every `MCP_TUI_REFRESH_MS` (default `150 ms`), re-reads the viewport on `SIGWINCH`, and adapts to terminal width:
+
+```text
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ▲ ACODE MCP SERVER                                                                               v0.1.1 · production │
+│ ● active (running)   uptime 00:00:42   pid 23016   sessions 1/32                                                     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+─ SYSTEM ───────────────────────────────────────────────── │ ─ ACTIVE SESSIONS ─────────────────────────────────────── 1
+  kernel     Linux 6.6.118-android15 arm64                 │   codex-cli/b5bc6813  idle 825ms
+  node       v22.23.4 · pid 23016                          │
+  session    1 active / 32 max                             │ ─ WORKSPACES ──────────────────────────────────────────── 1
+  ttl        30m                                           │   default /public/MCP/acode-mcp-server
+                                                           │
+─ ENDPOINT ─────────────────────────────────────────────── │ ─ WEB EGRESS ──────────────────────────────────────────────
+  → http://127.0.0.1:3333/mcp                              │   allowlist  1 target · 1 login-enabled · 0 registration
+  transport  streamable-http (stateful)                    │   ronajiwa https://ronajiwa.example
+  bound      127.0.0.1:3333                                │ ─ ACTIVITY ──────────────────────────────────────────────── live
+─ CLIENTS ──────────────────────────────────────────────── │  10:11:12  MCP    session opened  codex-cli · d07174f4
+  Codex CLI  3 perm · 1 ws · 1 sess                        │  10:11:13  HTTP   200 GET /health  9ms ×5
+  OpenCode   7 perm · 1 ws · 0 sess                        │  10:11:14  AUDIT  web_login success  ronajiwa · 812ms
+● acode-mcp-server v0.1.1 · logs .mcp/logs/server.ndjson · Ctrl+C to stop
+```
+
+- The header shows brand, version, environment, status dot, uptime, PID, and session usage. Status moves through `starting → active (running) → stopping (graceful shutdown)`.
+- Panels cover system information, the MCP endpoint/transport, configured clients, active sessions (truncated ids, idle time), workspaces, web egress, and a live activity feed.
+- At ≥92 columns the layout is two-column; 60–91 columns is stacked; below 60×18 (or with `MCP_TUI=on` on a narrow terminal) a compact summary is used. Every line is truncated to the terminal width so ANSI styling can never wrap and corrupt the frame.
+- Consecutive identical events within 1.5 s collapse into one row with a `×N` counter (for example health checks or a 20-session shutdown). History is bounded and activity rows are capped by `MCP_TUI_LOG_LINES`.
+- Log messages are sanitized (ANSI/control characters stripped), audit entries are tagged `AUDIT`, and raw JSON is never printed on the dashboard.
+
+**File logging is always on**, independent of the dashboard:
+
+| Path | Contents |
+| :--- | :--- |
+| `MCP_LOG_FILE` (`./.mcp/logs/server.ndjson`) | Every structured record, one JSON object per line |
+| `MCP_AUDIT_FILE` (`./.mcp/logs/audit.ndjson`) | Only records with `audit: true`, preserving the full audit trail for compliance |
+
+Both files are created with mode `0600` inside a `0700` directory, rotate at ~5 MiB keeping 3 backups (`*.1` … `*.3`), and are flushed during graceful shutdown. Full session ids, client ids, durations, and error codes stay in these files even when the dashboard truncates them for display.
+
+**Fallback and non-TTY behavior:**
+
+- `MCP_TUI=off` disables the alternate screen and dashboard but keeps pretty single-line console logs on a TTY.
+- Piped, CI, background, and test output always emits **valid NDJSON** on stdout — `MCP_LOG_FORMAT=pretty` is intentionally ignored there so tooling is never broken.
+- `MCP_LOG_FORMAT=json` disables the dashboard even on a TTY (unless `MCP_TUI=on` explicitly forces it).
+- `NO_COLOR=1` keeps pretty layout but removes ANSI color; a closed terminal/`EPIPE` never crashes the server.
+
+The dashboard and file sinks are implemented with native Node APIs only (no new runtime dependencies), which keeps the Alpine/ARM64 footprint small.
+
+### 4.3 Command Center (interactive HTTP CLI)
+
+When the terminal UI is active on the HTTP CLI (`MCP_TUI=auto` on a real TTY, or `MCP_TUI=on`), `src/ui/command-center.ts` replaces the passive dashboard with an interactive view. It reads the live `ToolRegistry`, `ExecutionMonitor`, session snapshot, and configured services; it never invents tool activity. STDIO never renders a TUI (stdout is the protocol stream, logs go to stderr). Full details: [docs/command-center.md](docs/command-center.md).
+
+| View | Key | Shows |
+| :--- | :--- | :--- |
+| Overview | `1` | Endpoint/transport, configured clients, active sessions, authorized egress count, live activity feed |
+| Tools | `2` | Every tool actually registered for this process with category, permission, and `!confirm` marker |
+| Operations | `3` | Active and recent invocations with status, duration, client id, and selected-operation detail |
+| Events | `4` | Sanitized lifecycle events (tool registered/invoked/running/progress/completed/failed, client connected/disconnected, system transitions) and counters |
+| System | `5` | Live Node/V8/OS/memory data, authorized destinations, session limits, body limit, log path |
+
+Keys: `←` / `→` or `Tab` cycle views, `1`–`5` jump to a view, `↑` / `↓` move the selection in list views, `r` / `R` force a refresh, `q` requests a graceful shutdown (`tui_quit`), and `Ctrl+C` (`SIGINT`) stops the server. The frame is redrawn only when rows change, every `MCP_TUI_REFRESH_MS`; terminal resize (`SIGWINCH`) and resume (`SIGCONT`) are handled.
 
 ---
 
@@ -240,17 +356,23 @@ Two ways to define clients:
 
 | Permission | Grants |
 | :--- | :--- |
-| `filesystem.read` | `workspace_list`, `workspace_list_files`, `workspace_read_file` |
+| `filesystem.read` | `workspace_list`, `workspace_list_files`, `workspace_read_file`, `file_metadata`, `dir_inspect` |
 | `filesystem.search` | `workspace_search` |
-| `project.inspect` | `project_inspect` |
-| `filesystem.write` | `workspace_write_file` (disabled by default) |
-| `git.read` | `git_status` (fixed `git status` only) |
-| `web.inspect` | `web_targets`, `web_probe`, `web_security_headers`, `web_check_exposure` |
-| `web.session` | `web_login`, `web_fetch`, `web_logout` (requires configured credentials or a stored account) |
+| `project.inspect` | `project_inspect` and the `project_*` inspector tools |
+| `filesystem.write` | `workspace_write_file`, `file_create`, `file_delete` (`file_delete` needs `confirm: true`) — opt-in |
+| `git.read` | `git_status`, `git_diff`, `git_log`, `git_branches`, `git_diagnostics` — no shell, allowlisted flags |
+| `git.write` | `git_commit`, `git_pull`, `git_push` — opt-in |
+| `web.inspect` | `web_targets`, `web_probe`, `web_security_headers`, `web_check_exposure` (requires a targets file) |
+| `web.session` | `web_login`, `web_fetch`, `web_logout` (uses configured/stored credentials or a saved account) |
 | `web.register` | `web_register`, `web_accounts` (one account per call, hard caps, `0600` local store) |
-| `database.inspect` | Reserved for a future phase (no tool registered yet) |
+| `web.diagnostics` | `website_check`, `http_status`, `dns_lookup`, `ssl_certificate`, `http_headers`, `redirect_analyze`, `response_time`, `website_metadata`, `robots_txt`, `sitemap_inspect`, `domain_info`, `api_health`, `api_request`, `json_validate`, `web_connectivity` |
+| `security.assess` | `security_*` assessments (HTTP, headers, TLS, DNS, cookies, CORS, endpoints, exposure paths, OSV dependency check) |
+| `system.inspect` | `node_runtime`, `system_*` diagnostics and reports |
+| `terminal.execute` | `terminal_exec`, `npm_run`, `bun_run`, `tsc_run`, `test_run`, `build_run`, `devserver_*`, `process_status` — opt-in |
+| `pentest.self` | `pentest_self` (local throwaway instance; opt-in, rate limited) |
+| `database.inspect` | Reserved (no tool registered yet) |
 
-The default read-only set is `filesystem.read`, `filesystem.search`, and `project.inspect`.
+HTTP clients default to the read-only set `filesystem.read`, `filesystem.search`, `project.inspect`. The **STDIO client defaults to** `filesystem.read,filesystem.search,project.inspect,web.inspect,web.diagnostics,security.assess,system.inspect,git.read` with id `opencode` and all workspaces; it deliberately excludes write, git.write, terminal.execute, and web session/registration permissions. Change it with `MCP_STDIO_PERMISSIONS` (and optionally `MCP_STDIO_CLIENT_ID`). Tools a client lacks permission for are not registered at all, not merely rejected at call time.
 
 ---
 
@@ -309,9 +431,20 @@ npm run build
 NODE_ENV=production npm start
 ```
 
-The server binds to `http://127.0.0.1:3333` with MCP served at `http://127.0.0.1:3333/mcp`.
+The server binds to `http://127.0.0.1:3333` with MCP served at `http://127.0.0.1:3333/mcp` and health at `http://127.0.0.1:3333/health`. On an interactive terminal it shows the command center (§4.3) and still writes `./.mcp/logs/server.ndjson` plus `./.mcp/logs/audit.ndjson`. Piped output stays pure NDJSON.
 
-Stop cleanly with `Ctrl+C` (`SIGINT`) or `kill -TERM <pid>` (`SIGTERM`).
+Stop cleanly with `Ctrl+C` (`SIGINT`), `kill -TERM <pid>` (`SIGTERM`), or `q` in the command center.
+
+### 7.1 STDIO transport
+
+```sh
+npm run build
+npm run start:stdio          # node dist/stdio.js
+# or, while developing:
+npm run dev:stdio            # tsx src/stdio.ts
+```
+
+`src/stdio.ts` serves MCP over stdin/stdout and writes every log to **stderr** so the protocol stream stays clean. It uses `MCP_STDIO_CLIENT_ID` / `MCP_STDIO_PERMISSIONS`, not HTTP Bearer tokens or the clients file, but shares the same service bundle, tool installer, permission checks, audit logger, and monitor. No HTTP listener, `/health`, or TUI is started in this mode. `SIGINT`/`SIGTERM` stop managed child processes and close the transport.
 
 ---
 
@@ -322,9 +455,56 @@ npm run typecheck       # strict TypeScript checking
 npm test                # Vitest suite
 npm run check           # typecheck + tests + build
 npm run verify:runtime  # live end-to-end check against dist/server.js
+npm run compat          # live MCP protocol compatibility matrix against a running server
 ```
 
-The automated suite covers configuration, authentication, health, MCP session lifecycle, invalid requests, graceful shutdown, multi-client identity/session isolation, permissions, workspace authorization, path traversal and symlink escapes, and audit redaction.
+The suites in `tests/` cover configuration, authentication, health, MCP session lifecycle, invalid requests, graceful shutdown, multi-client identity/session isolation, permissions, workspace authorization, path traversal and symlink escapes, audit redaction, web tools, the self-pentest tool, terminal log formatting/aggregation, command-center rendering/keys, NDJSON file rotation, and TTY/non-TTY console gating. The commands above are for you to run on your device; this document does not assert a passing result.
+
+### 8.1 Client Compatibility Probe
+
+With the server already running, `npm run compat` (or
+`node scripts/mcp-compat-probe.mjs --url http://127.0.0.1:3333/mcp --token <token>`)
+checks the protocol surface a client actually sees: lifecycle, session isolation,
+protocol-version negotiation, `tools/list`/`tools/call`, `logging/setLevel`,
+SSE `GET`, `DELETE`, and graceful `-32601` rejection of resources, prompts,
+sampling, roots, elicitation, and completion. It prints PASS/FAIL/SKIP lines and
+exits non-zero only on FAIL.
+
+```sh
+npm run compat -- --client codex --verbose
+```
+
+`--client <id>` picks `<ID>_TOKEN` from `.mcp-tokens.txt` (default
+`OPENCODE_TOKEN`). This server intentionally advertises only `tools` and
+`logging`; clients that require resources, prompts, or sampling must treat those
+as optional, which current MCP clients do.
+
+### 8.2 Self-Pentest Harness
+
+```sh
+npm run pentest:self           # human-readable PASS/FAIL report
+npm run pentest:self -- --json # machine-readable report
+```
+
+This runs an adversarial suite against a **throwaway server instance only**. The
+harness boots the real Express/MCP stack on a random loopback port with generated
+bearer tokens, four synthetic clients (including a revoked one), and a temporary
+workspace fixture. It then sends hostile-but-bounded traffic and asserts the
+server degrades safely instead of crashing or leaking data:
+
+- **Authentication** — missing/malformed schemes, invalid/truncated/revoked tokens, tokens in the wrong header.
+- **Transport** — defensive headers, wrong `Content-Type`, missing SSE `Accept`, malformed JSON, oversized bodies, DNS-rebinding `Host`/cross-site `Origin`, method/route guards.
+- **Protocol** — JSON primitives, malformed `initialize`, unknown methods/tools, invalid tool arguments, notification bursts.
+- **Authorization** — permission-scoped tool discovery, workspace isolation, cross-client session hijack (`GET`/`POST`/`DELETE`), forged session ids, path traversal, absolute paths, null bytes, symlink escapes.
+- **Resilience** — parallel auth failures, concurrent `initialize` bursts at the session cap, oversized search queries, TTL reaping.
+- **Disclosure** — every captured response is scanned for bearer tokens, stack traces, `node:internal`, and absolute source paths.
+
+A `/health` probe runs after every case, plus process-level `uncaughtException`
+and `unhandledRejection` capture. The command exits non-zero on any FAIL, any
+unhealthy probe, or any fatal event. It never contacts an external host, never
+uses real credentials, and removes the fixture and shuts the server down in a
+`finally` block. It is a hardening tool, **not** a traffic generator against
+third-party systems.
 
 ---
 
@@ -372,86 +552,75 @@ curl -i -X POST http://127.0.0.1:3333/mcp \
 
 ## 10. Connecting Clients
 
+Three connection shapes are supported: HTTP with per-client Bearer tokens, HTTP with the legacy token, and STDIO with the configured stdio identity. Copy the complete examples from [docs/opencode-config.example.json](docs/opencode-config.example.json) and [docs/codex-config.example.toml](docs/codex-config.example.toml).
+
+> **Compatibility note:** the `opencode` and `codex` CLIs are installed in this environment, and the flags below match their `mcp add --help` output. No live `initialize` / `tools/list` handshake from either CLI was performed for these docs, so treat the config files as compatibility examples, not tested integrations. The server-side protocol surface is independently exercised by `npm run compat` and the Vitest suites.
+
 ### 10.1 OpenAI Codex CLI
 
-Codex reads the token from an environment variable so the secret is not stored in TOML. Configure `~/.codex/config.toml` (or project `.codex/config.toml`):
-
-```toml
-experimental_use_rmcp_client = true
-
-[mcp_servers.acode]
-url = "http://127.0.0.1:3333/mcp"
-bearer_token_env_var = "MCP_BEARER_TOKEN"
-```
-
-Then export the matching token in the shell that launches `codex`:
+HTTP server (token kept in the environment, not TOML):
 
 ```sh
-export MCP_BEARER_TOKEN="<same token configured on the server>"
+codex mcp add acode-http \
+  --url http://127.0.0.1:3333/mcp \
+  --bearer-token-env-var MCP_BEARER_TOKEN
+```
+
+Or place the equivalent in `~/.codex/config.toml` (or project `.codex/config.toml`) as shown in the linked example. Export the token in the shell that starts `codex`:
+
+```sh
+export MCP_BEARER_TOKEN="<token whose hash is in the clients file, or the legacy token>"
 codex
 ```
 
-> **Common failure:** if `MCP_BEARER_TOKEN` is not exported, Codex reports
-> `Environment variable MCP_BEARER_TOKEN for MCP server 'acode' is not set`
-> and never completes `initialize` (the server shows `activeSessions: 0`).
-> Export the variable in the same shell session, or place it in your shell profile.
+STDIO server (after `npm run build`):
+
+```sh
+codex mcp add acode-stdio -- node /absolute/path/to/acode-mcp-server/dist/stdio.js
+```
+
+`--env KEY=VALUE` is available for stdio servers if you need to override `MCP_STDIO_CLIENT_ID` or `MCP_STDIO_PERMISSIONS` locally. Do not export `MCP_BEARER_TOKEN` for the stdio entry; it is not used there.
+
+> **Common failure:** if `MCP_BEARER_TOKEN` is not exported for an HTTP entry,
+> Codex reports that the environment variable is not set and never completes
+> `initialize` (the server shows `activeSessions: 0`).
 
 ### 10.2 OpenCode (v2)
 
-OpenCode v2 stores remote servers under `mcp.servers`. Add it with the CLI (quote `{env:...}` so the shell writes it literally):
+HTTP server (quote `{env:...}` so the shell writes it literally):
 
 ```sh
-opencode mcp add acode \
+opencode mcp add acode-http \
   --url http://127.0.0.1:3333/mcp \
   --header 'Authorization=Bearer {env:MCP_BEARER_TOKEN}'
 ```
 
-Or configure it by hand in `opencode.jsonc`:
+STDIO server (after `npm run build`):
 
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "acode": {
-        "type": "remote",
-        "url": "http://127.0.0.1:3333/mcp",
-        "oauth": false,
-        "headers": {
-          "Authorization": "Bearer {env:MCP_BEARER_TOKEN}"
-        }
-      }
-    }
-  }
-}
+```sh
+opencode mcp add acode-stdio -- node /absolute/path/to/acode-mcp-server/dist/stdio.js
 ```
 
-OpenCode defaults to the classic `initialize` handshake (`protocol: "legacy"`), which this server supports up to `2025-11-25`. Check the connection with `opencode mcp list`.
+The JSON example file shows both `mcp.servers` entries; OpenCode v2 stores remote servers under `mcp.servers` with `type: "remote"`. Check configured entries with `opencode mcp list`. Older clients pinned to a single newer protocol revision may not connect; see the compatibility note in §13.
 
 ---
 
-## 11. Tools
+## 11. Tool Catalog
 
-| Tool | Permission | Description |
-| :--- | :--- | :--- |
-| `workspace_list` | `filesystem.read` | Lists workspace ids the client may access |
-| `workspace_list_files` | `filesystem.read` | Lists one directory inside an authorized workspace |
-| `workspace_read_file` | `filesystem.read` | Reads a bounded UTF-8 file |
-| `workspace_search` | `filesystem.search` | Searches file names and UTF-8 content |
-| `project_inspect` | `project.inspect` | Top-level entries and `package.json` metadata |
-| `workspace_write_file` | `filesystem.write` | Writes a bounded UTF-8 file (opt-in) |
-| `git_status` | `git.read` | Fixed read-only `git status` inside a workspace |
-| `web_targets` | `web.inspect` | Lists authorized website targets and session state |
-| `web_probe` | `web.inspect` | Single GET; returns status, headers, redirects, bounded preview |
-| `web_security_headers` | `web.inspect` | HTTPS/TLS, header, cookie, and CORS review with heuristic score |
-| `web_check_exposure` | `web.inspect` | Requests only the fixed sensitive paths configured for the target |
-| `web_login` | `web.session` | Posts stored credentials (or a saved account via `account`) to the configured login endpoint; keeps cookies and/or a JSON bearer token in memory |
-| `web_fetch` | `web.session` | Authenticated GET using the stored cookie/bearer session |
-| `web_logout` | `web.session` | Discards the stored session |
-| `web_register` | `web.register` | Creates exactly one account via the configured registration endpoint (generated, profile, or user-provided); stores credentials locally with `0600` and returns only metadata |
-| `web_accounts` | `web.register` | Lists locally stored test accounts (no passwords) with ids usable by `web_login` |
+Tools are registered per client from their permissions. The table below is a compact index; [docs/tool-catalog.md](docs/tool-catalog.md) lists every tool with its permission and input outline. The command-center **Tools** view renders the actual registry for the running process.
 
-Safety properties: paths are confined to authorized workspace roots after `realpath` resolution; absolute paths, `..` traversal, and symlink escapes are rejected; reads/writes/searches are size- and count-bounded; `git` runs with fixed arguments and no shell.
+| Category | Tools (permission) |
+| :--- | :--- |
+| Workspace & project | `workspace_list`, `workspace_list_files`, `workspace_read_file` (`filesystem.read`); `workspace_search` (`filesystem.search`); `project_inspect`, `project_structure`, `project_package`, `project_dependencies`, `project_tsconfig`, `project_env_validate`, `project_imports`, `project_build_config`, `project_health` (`project.inspect`); `workspace_write_file`, `file_create`, `file_delete` (`filesystem.write`) |
+| Git | `git_status`, `git_diff`, `git_log`, `git_branches`, `git_diagnostics` (`git.read`); `git_commit`, `git_pull`, `git_push` (`git.write`) |
+| Developer & processes | `terminal_exec`, `npm_run`, `bun_run`, `tsc_run`, `test_run`, `build_run`, `devserver_start`, `devserver_status`, `devserver_stop`, `process_status` (`terminal.execute`); `file_metadata`, `dir_inspect` (`filesystem.read`); `node_runtime` (`system.inspect`) |
+| Web targets | `web_targets`, `web_probe`, `web_security_headers`, `web_check_exposure` (`web.inspect`); `web_login`, `web_fetch`, `web_logout` (`web.session`); `web_register`, `web_accounts` (`web.register`). Registered only when a targets file exists. |
+| Web diagnostics | `website_check`, `http_status`, `dns_lookup`, `ssl_certificate`, `http_headers`, `redirect_analyze`, `response_time`, `website_metadata`, `robots_txt`, `sitemap_inspect`, `domain_info`, `api_health`, `api_request`, `json_validate`, `web_connectivity` (`web.diagnostics`) |
+| Security assessments | `security_http_assess`, `security_headers_inspect`, `security_web_config`, `security_exposed_config`, `security_sensitive_files`, `security_cookies_inspect`, `security_cors_inspect`, `security_endpoints_assess`, `security_findings_report`, `security_tls_check`, `security_dns_inspect`, `security_dependencies_check` (`security.assess`) |
+| System | `system_runtime`, `system_memory`, `system_tools`, `system_processes`, `system_workspaces`, `system_connectivity`, `system_mcp_health`, `system_dependencies`, `system_events`, `system_report` (`system.inspect`) |
+| Self-test | `pentest_self` (`pentest.self`) |
+
+In one line: workspace tools inspect/read/write confined files; project tools inspect package/TS/env/imports; git tools read or (opt-in) commit/sync; developer tools run allowlisted commands and managed dev servers; web target tools assess configured sites with stored sessions; web diagnostics make bounded requests to authorized hosts; security tools classify live findings; system tools report real local state; `pentest_self` exercises a throwaway instance of this server. See §12 for the enforcement boundaries.
 
 ### 11.1 Website Security Assessment (Optional, Non-Destructive)
 
@@ -478,7 +647,12 @@ Create `.mcp/web-targets.json` with mode `0600` (see `.mcp-web-targets.example.j
         "usernameField": "username",
         "passwordField": "password",
         "successStatuses": [200],
-        "successBodyIncludes": "dashboard"
+        "successBodyIncludes": "dashboard",
+        "csrf": {
+          "tokenField": "_csrf",
+          "sourcePath": "/login",
+          "postField": "_csrf"
+        }
       },
       "credentials": { "username": "audit-account", "password": "..." }
     },
@@ -528,6 +702,14 @@ Create `.mcp/web-targets.json` with mode `0600` (see `.mcp-web-targets.example.j
 
 For SPA/API targets that return a **bearer/JWT token** instead of a cookie, set `login.tokenJsonPath` to the dot path of the token in the JSON response (e.g. `data.accessToken`). If omitted, common field names (`accessToken`, `access_token`, `token`, `jwt`, `idToken`, `id_token`) are auto-detected, including inside `data`/`result`/`session`/`auth`. The token is held in memory per client+target and sent as `Authorization: Bearer …` by `web_fetch`; it is never returned by a tool or written to logs.
 
+For cookie-based forms protected by a hidden CSRF field, set `login.csrf`:
+
+- `tokenField` (required): name of the hidden `<input>` to read from the login page, e.g. `_csrf`.
+- `sourcePath` (optional): fixed GET path that renders the form; defaults to `login.path`.
+- `postField` (optional): field name sent in the login POST; defaults to `tokenField`.
+
+`web_login` then performs one bounded GET to `sourcePath`, stores the returned cookies in the same client+target session, extracts one hidden input value (max 512 characters), and includes it with the configured credentials in the POST. If the field is missing, the login POST is not sent and the error code is `csrf_token_missing`. No token or dynamic value is accepted from tool arguments; the handshake consumes the target's normal rate limit for each request.
+
 ### 11.2 Account Registration (Optional, One Account per Call)
 
 `web_register` requires the separate `web.register` permission. It creates **exactly one** account per call through the configured `registration` endpoint and stores the credentials in `.mcp-accounts.json` (mode `0600`, git-ignored) so `web_login` can reuse them later:
@@ -555,7 +737,7 @@ Hard guardrails (not configurable from tool arguments):
 
 - **Host allowlist:** only `baseUrl`/`allowedHosts` hosts are contacted; tool input can only choose a path.
 - **Private network blocked:** loopback/RFC1918/CGNAT/link-local destinations require `allowPrivateNetwork: true` (for LAN staging only). DNS results are re-checked.
-- **Read-only methods:** `web_probe`/`web_fetch`/`web_check_exposure` use GET only; POST exists solely for the configured login and registration endpoints. No PUT/PATCH/DELETE, uploads, or arbitrary headers.
+- **Bounded methods:** `web_probe`/`web_fetch`/`web_check_exposure` use GET only; POST exists solely for the configured login and registration endpoints. The separate `web.diagnostics` tool `api_request` allows `GET`/`HEAD`/`POST`/`PUT`/`PATCH`/`DELETE`/`OPTIONS` but rejects authentication headers, caps the body at 64 KiB, and only targets authorized destinations. No uploads or arbitrary credential headers.
 - **Bounded:** 10 s timeout, max 5 redirects (no HTTPS→HTTP downgrade), 256 KB response cap, 8 KB text preview, 32 exposure paths, `maxRequestsPerMinute` (default 20, max 60), 5 login attempts per 10 minutes, and the registration caps above.
 - **No brute force or payload injection:** exposure checks visit only the fixed configured paths; no directory discovery, fuzzing, or SQLi/XSS payloads. Registration never creates bulk accounts.
 - **Secrets stay server-side:** login credentials come from the targets file; registration credentials come from a configured profile, generated locally, or the explicit `web_register` arguments. They are never logged or returned, and cookie/bearer-token **values** are never returned either. Generated/provided passwords are written only to the local `0600` accounts file.
@@ -565,15 +747,41 @@ Hard guardrails (not configurable from tool arguments):
 
 Use a dedicated low-privilege test account for `web_login`; avoid real customer/admin credentials. Only register accounts on sites you own or have explicit written permission to test.
 
+### 11.3 Self-Pentest Tool (`pentest_self`)
+
+Grant the opt-in permission to a client (it is **not** in the default read-only set):
+
+```sh
+node scripts/client-admin.mjs update opencode \
+  --permissions filesystem.read,filesystem.search,project.inspect,pentest.self
+```
+
+Then call it from the MCP client:
+
+```json
+{ "name": "pentest_self", "arguments": { "detail": "summary" } }
+```
+
+The tool has **no URL, host, path, or credential input**, so it cannot be pointed at an external system. It boots a throwaway server on a random loopback port, runs the suite in §8.2, and returns counts plus any failures (`detail: "full"` adds every case). Access is capped at 3 runs per 10 minutes per client, with a single-flight guard, and every call is audited. Harness exceptions are logged server-side and returned as a generic `pentest_error` so temporary fixture paths never reach the client.
+
 ---
 
 ## 12. Audit & Security Notes
 
 - Every tool call emits a structured audit event (`audit: true`) with `clientId`, optional `sessionId`, `operation`, optional `workspace` or `target`, `result` (`success` / `denied` / `error`), `durationMs`, and optional `errorCode`.
+- Audit records are mirrored into the dedicated `MCP_AUDIT_FILE` (`./.mcp/logs/audit.ndjson`, `0600`) so the trail survives log rotation and can be reviewed independently of the dashboard.
 - Bearer tokens, token hashes, and file contents are never written to logs; Pino redaction also covers `Authorization` headers and token fields.
 - Sessions are owned by the authenticated client. Presenting another client's `Mcp-Session-Id` returns `404`.
 - Authentication compares all candidate token digests with `crypto.timingSafeEqual` and no early exit.
-- The server is loopback-only by default and does not implement arbitrary shell execution or destructive operations.
+- The HTTP server is loopback-only by default. There is no arbitrary shell: child processes come from a fixed command/argument policy, and state changes are permission-gated.
+
+### 12.1 Security boundaries
+
+- **Workspace sandbox** — roots are canonicalized at startup (`realpath`); every path must be relative, free of null bytes, and inside an authorized root after `realpath`. Absolute paths, `..` traversal, and symlink escapes are rejected. Reads cap at 1 MiB (default 256 KiB), writes at 256 KiB, listings at 500 entries, and searches at 100 results / 2000 files / depth 8. Writes are `0600`; `file_create` refuses to overwrite.
+- **Command allowlist** — `terminal_exec` and wrapper tools spawn only `git`, `npm`, `bun`, `node`, `tsc`, or `vitest` with `shell: false`, an allowlisted subcommand/flag set (max 24 args), and `cwd` fixed to the workspace. Timeouts are 1–180 s (default 60 s); stdout is capped at 256 KiB and stderr at 16 KiB. Background dev servers are limited to 8 per process and owned by the starting client.
+- **Destination allowlist / SSRF** — web tools only contact hosts from the web targets file and `MCP_WEB_ALLOWED_HOSTS`; diagnostics additionally permit the fixed `api.osv.dev` host for dependency checks. Hostnames like `localhost`, `*.local`, `*.internal`, and cloud metadata endpoints are rejected; private/reserved IPv4/IPv6 is blocked unless a target explicitly opts in. DNS results are re-checked before connect, credentials in URLs are rejected, and only safe header names/values reach outbound requests.
+- **Redirect validation** — every hop is re-validated against the destination policy. The configured-target client follows at most 5 redirects and refuses HTTPS→HTTP downgrades; the diagnostics client uses a policy limit of up to 3 and validates each location before following. Response bodies are capped at 256 KiB.
+- **Destructive confirmations** — `file_delete` requires the literal `confirm: true` in its schema and refuses symlinks/directories. `filesystem.write` and `git.write` are opt-in permissions; `git_commit`, `git_pull`, and `git_push` are permission-gated but do not use a per-call confirmation. No exploit payloads, fuzzing, or brute-force endpoints exist.
 
 ---
 
@@ -581,7 +789,7 @@ Use a dedicated low-privilege test account for `web_login`; avoid real customer/
 
 - **PRoot & Process Lifecycle:** Acode runs Alpine in Android user-space (typically PRoot without `systemd`). Android's battery optimizer / Low Memory Killer can suspend or terminate background terminal sessions. Run the compiled `dist/server.js` (lower RAM than `tsx`) and disable battery optimization for Acode when keeping sessions open.
 - **Native Addons & `musl` libc:** Runtime dependencies are pure JavaScript/TypeScript with **zero native C++ (`node-gyp`) addons**. Dev tools (`vitest`, `tsx`) publish `linux-arm64-musl` binaries; `typescript` is pure JavaScript.
-- **Hardware Verification Status:** Compilation, unit tests, integration tests, and runtime verification pass in this environment (`Node v22.23.4`, `aarch64`, Alpine 3.21). Treat first-run behavior on a specific physical Android device as requiring a smoke test.
-- **Protocol Compatibility:** This implementation targets the stateful Streamable HTTP `initialize` handshake and negotiates `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`, and `2024-10-07`. It does not implement the newer `2026-07-28` `server/discover` entry point; a client pinned exclusively to `2026-07-28` will not connect.
-- **Loopback Only:** Binding to non-loopback interfaces (`0.0.0.0`) is blocked to avoid exposing local capabilities over untrusted mobile networks.
-- **Outbound Egress (Optional):** The web assessment module makes outbound HTTP(S) requests only to allowlisted hosts in the web targets file. With no targets file, the server remains fully local. Mobile data/Wi-Fi must be available for those tools, and Android battery optimisation may delay long scans.
+- **Device Verification Status:** The validation commands in §8 are provided for the target hardware (`Node 22`, `aarch64`, Alpine/musl). This document does not assert that they were run here; treat first-run behavior on a physical Android device as requiring a smoke test.
+- **Protocol Compatibility:** This implementation targets the stateful Streamable HTTP `initialize` handshake and negotiates `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`, and `2024-10-07`. It does not implement the newer `2026-07-28` `server/discover` entry point; a client pinned exclusively to `2026-07-28` will not connect. STDIO uses the SDK's stdio server with the same tool set.
+- **Loopback Only:** HTTP binding to non-loopback interfaces (`0.0.0.0`) is blocked to avoid exposing local capabilities over untrusted mobile networks. STDIO has no listener.
+- **Outbound Egress (Optional):** Web target tools contact only hosts in the targets file; diagnostics/assessments also honor `MCP_WEB_ALLOWED_HOSTS` and the fixed OSV host. With no targets file and no extra hosts, the `web_*` target tools are not registered and the server stays local. Mobile data/Wi-Fi is required for network tools, and Android battery optimisation may delay long scans.

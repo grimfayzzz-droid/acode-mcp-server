@@ -15,12 +15,15 @@ import {
   READ_ONLY_PERMISSIONS,
   type AppConfig,
   type ClientDefinition,
+  type LogFormat,
   type LogLevel,
   type NodeEnv,
   type Permission,
+  type TuiMode,
   type WorkspaceRootConfig
 } from '../types/index.js';
 import { parseWebTargetsFile, resolveWebTargetsFile } from './web-targets.js';
+import { isForbiddenHostname } from '../web/destination.js';
 
 export const SERVICE_NAME = 'acode-mcp-server';
 export { SERVICE_VERSION };
@@ -42,12 +45,23 @@ const rawEnvSchema = z.object({
   MCP_LEGACY_CLIENT_ID: clientIdSchema.default('codex-cli'),
   MCP_CLIENTS_FILE: z.string().trim().min(1).optional(),
   MCP_WEB_TARGETS_FILE: z.string().trim().min(1).optional(),
+  MCP_WEB_ALLOWED_HOSTS: z.string().trim().default(''),
+  MCP_STDIO_CLIENT_ID: clientIdSchema.default('opencode'),
+  MCP_STDIO_PERMISSIONS: z.string().trim().default(
+    'filesystem.read,filesystem.search,project.inspect,web.inspect,web.diagnostics,security.assess,system.inspect,git.read'
+  ),
   MCP_ACCOUNTS_FILE: z.string().trim().min(1).optional(),
   MCP_WORKSPACE_ROOTS: z.string().trim().default('.'),
   MCP_REQUEST_SIZE_LIMIT: z.string().trim().default('1mb'),
   MCP_SESSION_TTL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(1_800_000),
   MCP_MAX_SESSIONS: z.coerce.number().int().min(1).max(256).default(32),
   LOG_LEVEL: z.enum(LOG_LEVEL_VALUES).default('info'),
+  MCP_TUI: z.enum(['auto', 'on', 'off']).default('auto'),
+  MCP_LOG_FORMAT: z.enum(['auto', 'json', 'pretty']).default('auto'),
+  MCP_LOG_FILE: z.string().trim().min(1).default('.mcp/logs/server.ndjson'),
+  MCP_AUDIT_FILE: z.string().trim().min(1).default('.mcp/logs/audit.ndjson'),
+  MCP_TUI_LOG_LINES: z.coerce.number().int().min(3).max(20).default(8),
+  MCP_TUI_REFRESH_MS: z.coerce.number().int().min(100).max(1000).default(150),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5000)
 });
 
@@ -123,6 +137,42 @@ function parseWorkspaceRoots(
   }
 
   return workspaces;
+}
+
+function parseAllowedHosts(
+  raw: string,
+  issues: Array<{ path: string; message: string }>
+): string[] {
+  const hosts: string[] = [];
+  for (const entry of raw.split(',').map((item) => item.trim()).filter(Boolean)) {
+    const host = entry.toLowerCase().replace(/^https?:\/\//, '').split('/')[0]?.split(':')[0] ?? '';
+    if (isForbiddenHostname(host)) {
+      issues.push({ path: 'MCP_WEB_ALLOWED_HOSTS', message: `Invalid or private host skipped: ${host || '(empty)'}` });
+      continue;
+    }
+    if (!hosts.includes(host)) {
+      hosts.push(host);
+    }
+  }
+  return hosts;
+}
+
+function parseStdioPermissions(
+  raw: string,
+  issues: Array<{ path: string; message: string }>
+): Permission[] {
+  const permissions: Permission[] = [];
+  for (const entry of raw.split(',').map((item) => item.trim()).filter(Boolean)) {
+    if (!(PERMISSIONS as readonly string[]).includes(entry)) {
+      issues.push({ path: 'MCP_STDIO_PERMISSIONS', message: `Unknown permission: ${entry}` });
+      continue;
+    }
+    const permission = entry as Permission;
+    if (!permissions.includes(permission)) {
+      permissions.push(permission);
+    }
+  }
+  return permissions;
 }
 
 function resolveClientsFile(
@@ -264,7 +314,11 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): AppConfig 
   const webTargets = webTargetsFile.exists && webTargetsFile.path
     ? parseWebTargetsFile(webTargetsFile.path, issues)
     : [];
+  const webAllowedHosts = parseAllowedHosts(data.MCP_WEB_ALLOWED_HOSTS, issues);
+  const stdioPermissions = parseStdioPermissions(data.MCP_STDIO_PERMISSIONS, issues);
   const webAccountsFile = resolve(process.cwd(), data.MCP_ACCOUNTS_FILE ?? '.mcp-accounts.json');
+  const logFile = resolve(process.cwd(), data.MCP_LOG_FILE);
+  const auditFile = resolve(process.cwd(), data.MCP_AUDIT_FILE);
 
   const fileClients = clientsFile.exists && clientsFile.path
     ? parseClientsFile(clientsFile.path, workspaceIds, issues)
@@ -314,13 +368,22 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): AppConfig 
     clients,
     workspaces,
     webTargets,
+    webAllowedHosts,
+    stdioClientId: data.MCP_STDIO_CLIENT_ID,
+    stdioPermissions,
     webAccountsFile,
     requestSizeLimit: data.MCP_REQUEST_SIZE_LIMIT.toLowerCase(),
     requestSizeLimitBytes: sizeBytes!,
     sessionTtlMs: data.MCP_SESSION_TTL_MS,
     maxSessions: data.MCP_MAX_SESSIONS,
     logLevel: data.LOG_LEVEL as LogLevel,
-    shutdownTimeoutMs: data.SHUTDOWN_TIMEOUT_MS
+    shutdownTimeoutMs: data.SHUTDOWN_TIMEOUT_MS,
+    tuiMode: data.MCP_TUI as TuiMode,
+    logFormat: data.MCP_LOG_FORMAT as LogFormat,
+    logFile,
+    auditFile,
+    tuiLogLines: data.MCP_TUI_LOG_LINES,
+    tuiRefreshMs: data.MCP_TUI_REFRESH_MS
   };
 }
 

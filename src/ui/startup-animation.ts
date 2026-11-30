@@ -375,11 +375,11 @@ async function animateProgress(
 }
 
 /**
- * Plays the boot animation. Writes only to the provided stream (stdout by
- * default) and is a no-op when disabled, so it can never corrupt JSON logs in
- * non-interactive environments.
+ * Plays the boot phase only (GRUB, kernel steps, boot targets, progress, MOTD
+ * welcome) without claiming the server is running. The ready banner is emitted
+ * after the HTTP listener actually binds.
  */
-export async function playStartupAnimation(
+export async function playBootAnimation(
   info: StartupInfo,
   options: StartupAnimationOptions = {}
 ): Promise<void> {
@@ -451,12 +451,57 @@ export async function playStartupAnimation(
       `  ${paint(color, DIM, 'Loopback only. Every session is permission-gated and audited.')}\n`
     );
     stream.write('\n');
+  } finally {
+    if (interactive) {
+      stream.write(SHOW_CURSOR);
+    }
+  }
+}
+
+/**
+ * Emits the "ready" MOTD/banner. Must only be called after the listener binds so
+ * the `active (running)` claim is always truthful.
+ */
+export async function playReadyBanner(
+  info: StartupInfo,
+  options: StartupAnimationOptions = {}
+): Promise<void> {
+  const stream = options.stream ?? process.stdout;
+  const env = options.env ?? process.env;
+  const isTTY = options.isTTY ?? Boolean((stream as { isTTY?: boolean }).isTTY);
+  const mode = resolveStartupAnimationMode(options.mode, env, isTTY);
+
+  if (mode === 'off') {
+    return;
+  }
+
+  const interactive = Boolean(isTTY);
+  const color = interactive && !env.NO_COLOR && env.TERM !== 'dumb';
+  const columns = (stream as { columns?: number }).columns ?? 80;
+
+  if (interactive) {
+    stream.write(HIDE_CURSOR);
+  }
+  try {
+    stream.write('\n');
     stream.write(`${renderBanner(info, color, columns)}\n\n`);
   } finally {
     if (interactive) {
       stream.write(SHOW_CURSOR);
     }
   }
+}
+
+/**
+ * Backwards-compatible full sequence: boot animation followed by the ready
+ * banner. `main()` calls the two phases separately around `startServer()`.
+ */
+export async function playStartupAnimation(
+  info: StartupInfo,
+  options: StartupAnimationOptions = {}
+): Promise<void> {
+  await playBootAnimation(info, options);
+  await playReadyBanner(info, options);
 }
 
 const SHUTDOWN_STEPS: readonly BootStep[] = [

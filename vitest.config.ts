@@ -5,8 +5,10 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts'],
     globals: false,
-    testTimeout: 10000,
-    hookTimeout: 10000,
+    // PRoot/Alpine ARM64 can be slow: the STDIO child loads through tsx and
+    // may need >20s to answer its first request when tests run in parallel.
+    testTimeout: 60000,
+    hookTimeout: 60000,
     restoreMocks: true,
     clearMocks: true
   }

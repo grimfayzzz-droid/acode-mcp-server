@@ -9,12 +9,13 @@ import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../audit/audit-logger.js';
 import type { ClientRegistry } from '../auth/client-registry.js';
-import { registerWebTools } from '../tools/web-tools.js';
-import { registerWorkspaceTools } from '../tools/workspace-tools.js';
+import { LIFECYCLE_EVENTS, type ExecutionMonitor } from '../core/monitor.js';
+import { createToolServices, installAllTools, type ServiceBundle } from '../core/services.js';
 import type {
   AppConfig,
   AuthenticatedClient,
-  SessionRecord
+  SessionRecord,
+  SessionSummary
 } from '../types/index.js';
 import { SessionCapacityError, buildJsonRpcError } from '../utils/errors.js';
 import type { WebSecurityService } from '../web/security-client.js';
@@ -27,10 +28,7 @@ import type { WorkspaceRegistry } from '../workspace/workspace-service.js';
 export function createMcpServerInstance(
   config: AppConfig,
   client: AuthenticatedClient,
-  workspaces: WorkspaceRegistry,
-  audit: AuditLogger,
-  logger: Logger,
-  web: WebSecurityService
+  services: ServiceBundle
 ): McpServer {
   const server = new McpServer(
     {
@@ -45,8 +43,7 @@ export function createMcpServerInstance(
     }
   );
 
-  registerWorkspaceTools(server, { client, workspaces, audit, logger });
-  registerWebTools(server, { client, web, audit, logger });
+  installAllTools(server, createToolServices(services, client));
   return server;
 }
 
@@ -61,12 +58,14 @@ export class McpSessionManager {
   private readonly maxSessions: number;
   private readonly sessionTtlMs: number;
   private readonly logger: Logger;
+  private readonly monitor?: ExecutionMonitor;
   private readonly cleanupTimer: NodeJS.Timeout;
 
-  constructor(options: { maxSessions: number; sessionTtlMs: number; logger: Logger }) {
+  constructor(options: { maxSessions: number; sessionTtlMs: number; logger: Logger; monitor?: ExecutionMonitor }) {
     this.maxSessions = options.maxSessions;
     this.sessionTtlMs = options.sessionTtlMs;
     this.logger = options.logger;
+    this.monitor = options.monitor;
 
     const sweepIntervalMs = Math.min(Math.max(Math.floor(this.sessionTtlMs / 4), 5000), 60_000);
     this.cleanupTimer = setInterval(() => {
@@ -94,6 +93,16 @@ export class McpSessionManager {
     return record;
   }
 
+  /** Read-only projection used by the terminal dashboard. */
+  snapshot(): readonly SessionSummary[] {
+    return Array.from(this.sessions.values(), (record) => ({
+      id: record.id,
+      clientId: record.clientId,
+      createdAt: record.createdAt,
+      lastActivityAt: record.lastActivityAt
+    }));
+  }
+
   async register(record: SessionRecord): Promise<void> {
     if (this.sessions.size >= this.maxSessions) {
       await this.reapExpiredSessions();
@@ -104,6 +113,12 @@ export class McpSessionManager {
     }
 
     this.sessions.set(record.id, record);
+    this.monitor?.emit({
+      type: LIFECYCLE_EVENTS.CLIENT_CONNECTED,
+      clientId: record.clientId,
+      sessionId: record.id,
+      detail: `${record.clientId} connected`
+    });
     this.logger.info(
       {
         sessionId: record.id,
@@ -130,6 +145,12 @@ export class McpSessionManager {
     }
 
     this.sessions.delete(sessionId);
+    this.monitor?.emit({
+      type: LIFECYCLE_EVENTS.CLIENT_DISCONNECTED,
+      clientId: record.clientId,
+      sessionId,
+      detail: `${record.clientId} disconnected (${reason})`
+    });
     this.logger.info(
       {
         sessionId,
@@ -208,10 +229,7 @@ export function createMcpHttpRouter(
   config: AppConfig,
   logger: Logger,
   sessionManager: McpSessionManager,
-  registry: ClientRegistry,
-  workspaces: WorkspaceRegistry,
-  audit: AuditLogger,
-  web: WebSecurityService
+  services: ServiceBundle
 ): Router {
   const router = Router();
 
@@ -229,7 +247,7 @@ export function createMcpHttpRouter(
         return;
       }
 
-      const client = resolveClient(req, registry);
+      const client = resolveClient(req, services.clients);
       if (!client) {
         res.status(401).json(buildJsonRpcError(-32001, 'Authentication context is missing'));
         return;
@@ -255,7 +273,7 @@ export function createMcpHttpRouter(
 
       await sessionManager.ensureCapacity();
 
-      const server = createMcpServerInstance(config, client, workspaces, audit, logger, web);
+      const server = createMcpServerInstance(config, client, services);
       let transport: NodeStreamableHTTPServerTransport;
 
       transport = new NodeStreamableHTTPServerTransport({
@@ -300,7 +318,7 @@ export function createMcpHttpRouter(
 
   router.get(config.endpoint, async (req: Request, res: Response, next) => {
     try {
-      const client = resolveClient(req, registry);
+      const client = resolveClient(req, services.clients);
       if (!client) {
         res.status(401).json(buildJsonRpcError(-32001, 'Authentication context is missing'));
         return;
@@ -326,7 +344,7 @@ export function createMcpHttpRouter(
 
   router.delete(config.endpoint, async (req: Request, res: Response, next) => {
     try {
-      const client = resolveClient(req, registry);
+      const client = resolveClient(req, services.clients);
       if (!client) {
         res.status(401).json(buildJsonRpcError(-32001, 'Authentication context is missing'));
         return;

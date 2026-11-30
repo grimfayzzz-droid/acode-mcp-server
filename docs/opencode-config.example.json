@@ -1,0 +1,24 @@
+{
+  "mcp": {
+    "servers": {
+      "acode-http": {
+        "type": "remote",
+        "url": "http://127.0.0.1:3333/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:MCP_BEARER_TOKEN}"
+        }
+      },
+      "acode-stdio": {
+        "type": "local",
+        "command": [
+          "node",
+          "/absolute/path/to/acode-mcp-server/dist/stdio.js"
+        ],
+        "environment": {
+          "MCP_STDIO_CLIENT_ID": "opencode",
+          "MCP_STDIO_PERMISSIONS": "filesystem.read,filesystem.search,project.inspect,web.inspect,web.diagnostics,security.assess,system.inspect,git.read"
+        }
+      }
+    }
+  }
+}

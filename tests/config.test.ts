@@ -30,6 +30,41 @@ describe('Environment & Security Configuration', () => {
     expect(config.maxSessions).toBe(32);
     expect(config.logLevel).toBe('info');
     expect(config.shutdownTimeoutMs).toBe(5000);
+    expect(config.tuiMode).toBe('auto');
+    expect(config.logFormat).toBe('auto');
+    expect(config.logFile.endsWith('/.mcp/logs/server.ndjson')).toBe(true);
+    expect(config.auditFile.endsWith('/.mcp/logs/audit.ndjson')).toBe(true);
+    expect(config.tuiLogLines).toBe(8);
+    expect(config.tuiRefreshMs).toBe(150);
+  });
+
+  it('validates TUI and log formatting options', () => {
+    const config = parseEnv({
+      MCP_BEARER_TOKEN: VALID_TOKEN,
+      MCP_TUI: 'on',
+      MCP_LOG_FORMAT: 'pretty',
+      MCP_LOG_FILE: 'custom/server.log',
+      MCP_AUDIT_FILE: 'custom/audit.log',
+      MCP_TUI_LOG_LINES: '12',
+      MCP_TUI_REFRESH_MS: '250'
+    });
+
+    expect(config.tuiMode).toBe('on');
+    expect(config.logFormat).toBe('pretty');
+    expect(config.logFile.endsWith('/custom/server.log')).toBe(true);
+    expect(config.auditFile.endsWith('/custom/audit.log')).toBe(true);
+    expect(config.tuiLogLines).toBe(12);
+    expect(config.tuiRefreshMs).toBe(250);
+
+    expect(() =>
+      parseEnv({ MCP_BEARER_TOKEN: VALID_TOKEN, MCP_TUI: 'maybe' })
+    ).toThrow(EnvValidationError);
+    expect(() =>
+      parseEnv({ MCP_BEARER_TOKEN: VALID_TOKEN, MCP_TUI_LOG_LINES: '2' })
+    ).toThrow(EnvValidationError);
+    expect(() =>
+      parseEnv({ MCP_BEARER_TOKEN: VALID_TOKEN, MCP_TUI_REFRESH_MS: '99' })
+    ).toThrow(EnvValidationError);
   });
 
   it('rejects missing MCP_BEARER_TOKEN', () => {
@@ -135,7 +170,8 @@ describe('Environment & Security Configuration', () => {
           login: {
             path: '/login',
             usernameField: 'user',
-            passwordField: 'pass'
+            passwordField: 'pass',
+            csrf: { tokenField: '_csrf', sourcePath: '/login', postField: '_csrf' }
           },
           credentials: { username: 'alice', password: 'correct-horse' }
         }
@@ -151,6 +187,11 @@ describe('Environment & Security Configuration', () => {
       allowPrivateNetwork: false,
       maxRequestsPerMinute: 20,
       exposurePaths: []
+    });
+    expect(config.webTargets[0]?.login?.csrf).toEqual({
+      tokenField: '_csrf',
+      sourcePath: '/login',
+      postField: '_csrf'
     });
     expect(config.webTargets[0]?.credentials?.password).toBe('correct-horse');
   });
@@ -178,6 +219,17 @@ describe('Environment & Security Configuration', () => {
         id: 'bad-path',
         baseUrl: 'https://example.com',
         exposurePaths: ['no-leading-slash']
+      },
+      {
+        id: 'bad-csrf-path',
+        baseUrl: 'https://example.com',
+        login: {
+          path: '/login',
+          usernameField: 'u',
+          passwordField: 'p',
+          csrf: { tokenField: '_csrf', sourcePath: 'no-leading-slash' }
+        },
+        credentials: { username: 'alice', password }
       }
     ];
 

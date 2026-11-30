@@ -11,6 +11,12 @@ import type {
 
 const TARGET_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 
+const csrfSchema = z.object({
+  tokenField: z.string().trim().min(1).max(100),
+  sourcePath: z.string().trim().min(1).max(500).optional(),
+  postField: z.string().trim().min(1).max(100).optional()
+});
+
 const loginSchema = z.object({
   path: z.string().trim().min(1).max(500),
   contentType: z
@@ -27,7 +33,8 @@ const loginSchema = z.object({
     .min(1)
     .max(200)
     .regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/, 'Must be a dot path like data.accessToken')
-    .optional()
+    .optional(),
+  csrf: csrfSchema.optional()
 });
 
 const credentialsSchema = z.object({
@@ -231,6 +238,13 @@ export function parseWebTargetsFile(
         });
         continue;
       }
+      if (entry.login.csrf?.sourcePath && !validatePath(entry.login.csrf.sourcePath)) {
+        issues.push({
+          path: `${prefix}.login.csrf.sourcePath`,
+          message: 'Must start with "/" and contain no whitespace'
+        });
+        continue;
+      }
       if (entry.login.extraFields && Object.keys(entry.login.extraFields).length > 10) {
         issues.push({ path: `${prefix}.login.extraFields`, message: 'At most 10 extra fields are allowed' });
         continue;
@@ -250,7 +264,16 @@ export function parseWebTargetsFile(
         extraFields: entry.login.extraFields,
         successStatuses: entry.login.successStatuses,
         ...(entry.login.successBodyIncludes ? { successBodyIncludes: entry.login.successBodyIncludes } : {}),
-        ...(entry.login.tokenJsonPath ? { tokenJsonPath: entry.login.tokenJsonPath } : {})
+        ...(entry.login.tokenJsonPath ? { tokenJsonPath: entry.login.tokenJsonPath } : {}),
+        ...(entry.login.csrf
+          ? {
+              csrf: {
+                tokenField: entry.login.csrf.tokenField,
+                ...(entry.login.csrf.sourcePath ? { sourcePath: entry.login.csrf.sourcePath } : {}),
+                ...(entry.login.csrf.postField ? { postField: entry.login.csrf.postField } : {})
+              }
+            }
+          : {})
       };
     } else if (entry.credentials) {
       issues.push({

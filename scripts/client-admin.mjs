@@ -27,10 +27,16 @@ const PERMISSIONS = [
   'filesystem.write',
   'project.inspect',
   'git.read',
+  'git.write',
   'database.inspect',
   'web.inspect',
   'web.session',
-  'web.register'
+  'web.register',
+  'web.diagnostics',
+  'security.assess',
+  'pentest.self',
+  'terminal.execute',
+  'system.inspect'
 ];
 const READ_ONLY_PERMISSIONS = ['filesystem.read', 'filesystem.search', 'project.inspect'];
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9._-]+$/;

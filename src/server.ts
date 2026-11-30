@@ -4,8 +4,11 @@ import { pathToFileURL } from 'node:url';
 import type { Logger } from 'pino';
 import { createApp } from './app.js';
 import { EnvValidationError, loadConfig } from './config/env.js';
-import type { AppConfig, RunningMcpServer } from './types/index.js';
-import { playShutdownAnimation, playStartupAnimation, toStartupInfo } from './ui/startup-animation.js';
+import { LIFECYCLE_EVENTS } from './core/monitor.js';
+import { createServerRuntime } from './logging/runtime.js';
+import type { AppConfig, RunningMcpServer, RunningServerUi } from './types/index.js';
+import { playBootAnimation, playReadyBanner, playShutdownAnimation, toStartupInfo } from './ui/startup-animation.js';
+import { TerminalWriter } from './ui/terminal.js';
 import { createLogger } from './utils/logger.js';
 
 function formatHostForUrl(host: string): string {
@@ -37,10 +40,12 @@ function closeHttpServer(httpServer: HttpServer): Promise<void> {
  */
 export async function startServer(
   overrideConfig?: AppConfig,
-  overrideLogger?: Logger
+  overrideLogger?: Logger,
+  ui?: RunningServerUi
 ): Promise<RunningMcpServer> {
   const config = overrideConfig ?? loadConfig();
   const logger = overrideLogger ?? createLogger({ level: config.logLevel, nodeEnv: config.nodeEnv });
+  const startedAt = Date.now();
   const appContext = createApp(config, logger);
 
   const httpServer = createServer(appContext.app);
@@ -70,6 +75,11 @@ export async function startServer(
   const urlHost = formatHostForUrl(boundHost);
   const baseUrl = `http://${urlHost}:${boundPort}`;
 
+  appContext.monitor.emit({
+    type: LIFECYCLE_EVENTS.SYSTEM_READY,
+    detail: `${baseUrl}${config.endpoint}`
+  });
+
   let shutdownPromise: Promise<void> | null = null;
 
   const shutdown = (reason = 'manual'): Promise<void> => {
@@ -78,6 +88,7 @@ export async function startServer(
     }
 
     shutdownPromise = (async () => {
+      ui?.setStatus('stopping');
       logger.info({ reason }, 'Initiating graceful shutdown');
 
       const timeoutHandle = setTimeout(() => {
@@ -116,13 +127,18 @@ export async function startServer(
     config,
     logger,
     httpServer,
+    monitor: appContext.monitor,
+    registry: appContext.registry,
     address: {
       host: boundHost,
       port: boundPort,
       url: `${baseUrl}${config.endpoint}`,
       healthUrl: `${baseUrl}/health`
     },
-    shutdown
+    getSessionSnapshot: () => appContext.getSessionSnapshot(),
+    shutdown,
+    startedAt,
+    ...(ui ? { ui } : {})
   };
 }
 
@@ -135,6 +151,14 @@ export function registerProcessHandlers(
 ): () => void {
   let exiting = false;
   let requestedExitCode = 0;
+
+  const stopUi = async (): Promise<void> => {
+    try {
+      await running.ui?.stop();
+    } catch {
+      // Terminal restoration must never change the shutdown result.
+    }
+  };
 
   const handleShutdown = (signal: NodeJS.Signals, successExitCode = 0) => {
     if (successExitCode !== 0) requestedExitCode = successExitCode;
@@ -150,6 +174,9 @@ export function registerProcessHandlers(
       .shutdown(signal)
       .then(async () => {
         processTarget.exitCode = requestedExitCode;
+        // Leave the alternate screen and restore the cursor before the
+        // power-off animation writes to the normal terminal buffer.
+        await stopUi();
         if (requestedExitCode === 0 && running.config) {
           try {
             await playShutdownAnimation(toStartupInfo(running.config), {
@@ -161,9 +188,10 @@ export function registerProcessHandlers(
           }
         }
       })
-      .catch((err) => {
+      .catch(async (err) => {
         running.logger.error({ err, signal }, 'Error during graceful shutdown');
         processTarget.exitCode = 1;
+        await stopUi();
       });
   };
 
@@ -194,13 +222,36 @@ export function registerProcessHandlers(
 }
 
 async function main(): Promise<void> {
+  const bootGuard = installBootTerminalGuard();
+  let runtime: ReturnType<typeof createServerRuntime> | null = null;
   try {
     const config = loadConfig();
-    // Cosmetic only; no-op on non-TTY/CI/test so logs and tooling stay clean.
-    await playStartupAnimation(toStartupInfo(config));
-    const running = await startServer(config);
+    runtime = createServerRuntime(config);
+
+    // Boot phase runs before bind and never claims the service is active.
+    try {
+      await playBootAnimation(toStartupInfo(config));
+    } catch {
+      // Cosmetic only; never block startup.
+    }
+
+    const running = await startServer(config, runtime.logger, runtime.ui);
+    bootGuard.dispose();
     registerProcessHandlers(running);
+    runtime.attach(running);
+
+    // With the dashboard active, its header is the "ready" view. Otherwise
+    // print the full MOTD banner now that the listener is actually bound.
+    if (!runtime.hasDashboard) {
+      try {
+        await playReadyBanner(toStartupInfo(running.config));
+      } catch {
+        // Cosmetic only.
+      }
+    }
   } catch (err) {
+    bootGuard.dispose();
+    await runtime?.stop().catch(() => undefined);
     if (err instanceof EnvValidationError) {
       console.error(`[acode-mcp-server] Configuration error: ${err.message}`);
       process.exit(1);
@@ -208,6 +259,37 @@ async function main(): Promise<void> {
     console.error('[acode-mcp-server] Failed to start server:', err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
+}
+
+/**
+ * Restores the cursor if Ctrl+C/SIGTERM arrives during the boot animation,
+ * before the normal shutdown handler is registered.
+ */
+function installBootTerminalGuard(): { dispose(): void } {
+  const stream = process.stdout;
+  if (!stream.isTTY) {
+    return { dispose() {} };
+  }
+
+  const writer = new TerminalWriter(stream);
+  const restore = () => writer.restore();
+  const onSignal = () => {
+    restore();
+    process.exit(0);
+  };
+
+  process.once('exit', restore);
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  return {
+    dispose() {
+      process.off('exit', restore);
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      writer.dispose();
+    }
+  };
 }
 
 const isEntrypoint =
