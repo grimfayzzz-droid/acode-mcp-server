@@ -24,7 +24,9 @@ Dokumen ini berisi prompt siap tempel untuk diberikan ke AI agent (OpenCode/Code
 >   `LOG_LEVEL=info`, `SHUTDOWN_TIMEOUT_MS=5000`,
 >   `MCP_CLIENTS_FILE=./.mcp/clients.json`,
 >   `MCP_WORKSPACE_ROOTS=default=.`,
->   `MCP_WEB_TARGETS_FILE=./.mcp/web-targets.json`.
+>   `MCP_WEB_TARGETS_FILE=./.mcp/web-targets.json`,
+>   `MCP_PUBLIC_BASE_URL` (opsional, HTTPS tunnel/domain untuk link seeker/lab),
+>   `MCP_GEOAPIFY_API_KEY` (opsional, untuk `seeker_geo`; kosongkan kalau tidak ada).
 >   `MCP_BEARER_TOKEN`: hapus/komentari kalau clients file dipakai, atau isi dengan token acak dari `openssl rand -hex 32`. Jangan biarkan placeholder dari `.env.example`.
 > - Dua klien HTTP di `.mcp/clients.json`, keduanya workspace `default`, permission:
 >   `filesystem.read,filesystem.search,filesystem.write,project.inspect,git.read,web.inspect,web.session,web.register`:
@@ -81,6 +83,8 @@ Dokumen ini berisi prompt siap tempel untuk diberikan ke AI agent (OpenCode/Code
 | Klien HTTP | `codex` + `opencode`, workspaces `["default"]`, permission `filesystem.read,filesystem.search,filesystem.write,project.inspect,git.read,web.inspect,web.session,web.register` |
 | STDIO | `MCP_STDIO_CLIENT_ID=opencode`, permission default (read/diagnostic saja) |
 | Web targets | `MCP_WEB_TARGETS_FILE=./.mcp/web-targets.json` (opsional; hanya situs own/authorized) |
+| Seeker/lab links | `MCP_PUBLIC_BASE_URL` (opsional, HTTPS tunnel/domain; tanpa ini link memakai `http://127.0.0.1:<port>`) |
+| Geocoding | `MCP_GEOAPIFY_API_KEY` (opsional, server-side saja; tanpa key `seeker_geo` hanya mengembalikan link Maps) |
 | Endpoint | `http://127.0.0.1:3333/mcp`, health `http://127.0.0.1:3333/health` |
 | Client entries | `acode-http` + `acode-stdio` di OpenCode dan Codex |
 

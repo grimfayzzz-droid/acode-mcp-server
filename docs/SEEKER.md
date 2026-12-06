@@ -18,6 +18,16 @@ MCP_PUBLIC_BASE_URL=https://xxxx.trycloudflare.com
 
 Tanpa itu, link yang dibuat memakai `http://127.0.0.1:<port>` dan hanya bisa dibuka dari perangkat yang sama.
 
+- Opsional untuk `seeker_geo`: API key Geoapify (gratis di <https://myprojects.geoapify.com/>). Simpan hanya di `.env`, jangan commit:
+
+```env
+MCP_GEOAPIFY_API_KEY=isi_key_geoapify_kamu
+```
+
+Key dipakai server-side, tidak pernah dikembalikan ke tool atau ditulis ke log. Tanpa key, `seeker_geo` tetap mengembalikan link Google Maps, tetapi tanpa koordinat. `api.geoapify.com` sudah masuk allowlist tujuan, jadi tidak perlu menambah `MCP_WEB_ALLOWED_HOSTS`.
+
+Setelah mengubah `.env`, restart server (`npm run build && npm start`) supaya nilai baru terbaca.
+
 > Browser hanya mengizinkan geolocation di secure context: `https://` atau `localhost`/`127.0.0.1`. Lewat IP LAN biasa (`http://192.168.x.x`) izin lokasi biasanya diblokir browser.
 
 ---

@@ -174,7 +174,9 @@ cp .env.example .env
 | `MCP_STDIO_CLIENT_ID` | `opencode` | Client id used by `src/stdio.ts` (no Bearer token on stdio). |
 | `MCP_STDIO_PERMISSIONS` | read/diagnostic set | Comma-separated permissions for the stdio client. Default: `filesystem.read,filesystem.search,project.inspect,web.inspect,web.diagnostics,security.assess,system.inspect,git.read`. No write/execute/session permissions by default. |
 | `MCP_WEB_TARGETS_FILE` | auto-detect | Path to the optional JSON web targets file. If unset, `./.mcp-web-targets.json` is used when present. The `web_*` target tools are not registered without it. |
-| `MCP_WEB_ALLOWED_HOSTS` | *(empty)* | Comma-separated public hosts allowed for web diagnostics and security assessments in addition to web target hosts (`api.osv.dev` is always allowed for dependency checks). Private/loopback/metadata hosts are skipped. |
+| `MCP_WEB_ALLOWED_HOSTS` | *(empty)* | Comma-separated public hosts allowed for web diagnostics and security assessments in addition to web target hosts (`api.osv.dev` and `api.geoapify.com` are always allowed for their dedicated tools). Private/loopback/metadata hosts are skipped. |
+| `MCP_GEOAPIFY_API_KEY` | *(empty)* | Optional Geoapify Geocoding API key for `seeker_geo`. Used server-side only; never returned by tools or written to logs. Without a key, `seeker_geo` returns a Maps search link but no coordinates. |
+| `MCP_PUBLIC_BASE_URL` | *(empty)* | Optional public base URL (HTTPS tunnel/domain) used for shareable seeker and lab links, e.g. `https://your-tunnel.example.com`. When empty, links use `http://127.0.0.1:<port>` and only open on the same device. |
 | `MCP_ACCOUNTS_FILE` | `./.mcp-accounts.json` | Local `0600` store for accounts created by `web_register`. Contains test passwords so `web_login` can reuse them; never committed or returned by tools. |
 | `MCP_WORKSPACE_ROOTS` | `default=.` | Comma-separated `id=path` workspace roots. A single bare path is named `default`. `/` is rejected. |
 | `MCP_REQUEST_SIZE_LIMIT` | `1mb` | Max HTTP JSON body size (`b`, `kb`, `mb`, max `10mb`) |
