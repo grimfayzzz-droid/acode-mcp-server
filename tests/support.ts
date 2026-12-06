@@ -82,6 +82,8 @@ export interface BootOptions {
   readonly webTargetsFile?: string;
   readonly accountsFile?: string;
   readonly legacyToken?: string;
+  readonly geoapifyApiKey?: string;
+  readonly publicBaseUrl?: string;
   readonly sessionTtlMs?: number;
   readonly logLines?: string[];
 }
@@ -100,6 +102,8 @@ export async function bootServer(options: BootOptions): Promise<RunningMcpServer
     MCP_PORT: '0',
     MCP_ENDPOINT: '/mcp',
     ...(options.legacyToken ? { MCP_BEARER_TOKEN: options.legacyToken } : {}),
+    ...(options.geoapifyApiKey ? { MCP_GEOAPIFY_API_KEY: options.geoapifyApiKey } : {}),
+    ...(options.publicBaseUrl ? { MCP_PUBLIC_BASE_URL: options.publicBaseUrl } : {}),
     ...(options.clientsFile ? { MCP_CLIENTS_FILE: options.clientsFile } : {}),
     MCP_WEB_TARGETS_FILE: options.webTargetsFile ?? EMPTY_WEB_TARGETS_FILE,
     ...(options.accountsFile ? { MCP_ACCOUNTS_FILE: options.accountsFile } : {}),

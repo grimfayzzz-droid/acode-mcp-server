@@ -11,9 +11,13 @@ import { BackgroundProcessRegistry } from './background-processes.js';
 import { CommandRunner, ProcessManager } from './command-runner.js';
 import { ExecutionMonitor } from './monitor.js';
 import { ToolRegistry, installToolMonitoring } from './registry.js';
+import { LabStore } from './lab-store.js';
+import { SeekerLinkStore } from './seeker-links.js';
 import { registerDeveloperTools } from '../tools/developer-tools.js';
+import { registerLabTools } from '../tools/lab-tools.js';
 import { registerPentestTools } from '../tools/pentest-tools.js';
 import { registerSecurityTools } from '../tools/security-tools.js';
+import { registerSeekerTools } from '../tools/seeker-tools.js';
 import { registerSystemTools } from '../tools/system-tools.js';
 import { registerWebDiagnosticsTools } from '../tools/web-diagnostics-tools.js';
 import { registerWebTools } from '../tools/web-tools.js';
@@ -29,6 +33,8 @@ export interface ServiceBundle {
   readonly audit: AuditLogger;
   readonly monitor: ExecutionMonitor;
   readonly registry: ToolRegistry;
+  readonly seekerLinks: SeekerLinkStore;
+  readonly lab: LabStore;
   readonly processes: ProcessManager;
   readonly backgrounds: BackgroundProcessRegistry;
   readonly destination: DestinationPolicy;
@@ -53,6 +59,8 @@ export function createServiceBundle(config: AppConfig, logger: Logger): ServiceB
     audit: new AuditLogger(logger),
     monitor: new ExecutionMonitor(),
     registry: new ToolRegistry(),
+    seekerLinks: new SeekerLinkStore(),
+    lab: new LabStore(),
     processes: new ProcessManager(),
     backgrounds: new BackgroundProcessRegistry(),
     destination: new DestinationPolicy({
@@ -105,4 +113,6 @@ export function installAllTools(server: McpServer, services: ToolServices): void
   registerWebDiagnosticsTools(server, services);
   registerSecurityTools(server, services);
   registerSystemTools(server, services);
+  registerSeekerTools(server, services);
+  registerLabTools(server, services);
 }

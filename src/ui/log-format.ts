@@ -177,6 +177,21 @@ export function formatLogRecord(record: LogRecord, now = Date.now()): FormattedL
     message = 'listener online';
     meta = uniqueMeta([`${host}:${port}${endpoint}`]);
     aggregateByMessageOnly = true;
+  } else if (rawMessage === 'Seeker site ready') {
+    category = 'LOG';
+    const shareUrl = textField(record, 'shareUrl') ?? '';
+    const mapsUrl = textField(record, 'mapsUrl');
+    message = `seeker site ready · ${shareUrl}`;
+    meta = uniqueMeta([
+      textField(record, 'summary'),
+      mapsUrl ? `maps: ${mapsUrl}` : 'maps: menunggu lokasi'
+    ]);
+  } else if (rawMessage === 'Seeker data received') {
+    category = 'LOG';
+    const shareUrl = textField(record, 'shareUrl') ?? '';
+    const mapsUrl = textField(record, 'mapsUrl');
+    message = `seeker data · ${textField(record, 'summary') ?? 'data diterima'}`;
+    meta = uniqueMeta([shareUrl, mapsUrl ? `maps: ${mapsUrl}` : '']);
   } else if (rawMessage === 'Initiating graceful shutdown') {
     category = 'SYSTEM';
     message = `shutting down (${textField(record, 'reason') ?? 'manual'})`;

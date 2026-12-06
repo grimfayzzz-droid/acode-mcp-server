@@ -46,6 +46,8 @@ const rawEnvSchema = z.object({
   MCP_CLIENTS_FILE: z.string().trim().min(1).optional(),
   MCP_WEB_TARGETS_FILE: z.string().trim().min(1).optional(),
   MCP_WEB_ALLOWED_HOSTS: z.string().trim().default(''),
+  MCP_GEOAPIFY_API_KEY: z.string().trim().max(256).default(''),
+  MCP_PUBLIC_BASE_URL: z.string().trim().max(500).default(''),
   MCP_STDIO_CLIENT_ID: clientIdSchema.default('opencode'),
   MCP_STDIO_PERMISSIONS: z.string().trim().default(
     'filesystem.read,filesystem.search,project.inspect,web.inspect,web.diagnostics,security.assess,system.inspect,git.read'
@@ -316,6 +318,24 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): AppConfig 
     : [];
   const webAllowedHosts = parseAllowedHosts(data.MCP_WEB_ALLOWED_HOSTS, issues);
   const stdioPermissions = parseStdioPermissions(data.MCP_STDIO_PERMISSIONS, issues);
+  let publicBaseUrl = data.MCP_PUBLIC_BASE_URL.replace(/\/+$/, '');
+  if (publicBaseUrl.length > 0) {
+    try {
+      const parsedUrl = new URL(publicBaseUrl);
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+        issues.push({ path: 'MCP_PUBLIC_BASE_URL', message: 'Must be an http or https URL' });
+        publicBaseUrl = '';
+      } else if (parsedUrl.username || parsedUrl.password) {
+        issues.push({ path: 'MCP_PUBLIC_BASE_URL', message: 'URL must not include credentials' });
+        publicBaseUrl = '';
+      } else {
+        publicBaseUrl = parsedUrl.origin + parsedUrl.pathname.replace(/\/+$/, '');
+      }
+    } catch {
+      issues.push({ path: 'MCP_PUBLIC_BASE_URL', message: 'Must be a valid http or https URL' });
+      publicBaseUrl = '';
+    }
+  }
   const webAccountsFile = resolve(process.cwd(), data.MCP_ACCOUNTS_FILE ?? '.mcp-accounts.json');
   const logFile = resolve(process.cwd(), data.MCP_LOG_FILE);
   const auditFile = resolve(process.cwd(), data.MCP_AUDIT_FILE);
@@ -369,6 +389,8 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): AppConfig 
     workspaces,
     webTargets,
     webAllowedHosts,
+    geoapifyApiKey: data.MCP_GEOAPIFY_API_KEY,
+    publicBaseUrl,
     stdioClientId: data.MCP_STDIO_CLIENT_ID,
     stdioPermissions,
     webAccountsFile,

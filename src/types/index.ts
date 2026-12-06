@@ -167,6 +167,10 @@ export interface AppConfig {
   readonly webTargets: readonly WebTargetConfig[];
   /** Additional public hosts permitted for read-only web diagnostics. */
   readonly webAllowedHosts: readonly string[];
+  /** Server-side Geoapify Geocoding key. Never exposed through tools or logs. */
+  readonly geoapifyApiKey: string;
+  /** Optional public base URL for shareable seeker links (for example an HTTPS tunnel). */
+  readonly publicBaseUrl: string;
   readonly stdioClientId: string;
   readonly stdioPermissions: readonly Permission[];
   readonly webAccountsFile: string;

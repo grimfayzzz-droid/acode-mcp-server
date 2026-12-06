@@ -619,10 +619,24 @@ Tools are registered per client from their permissions. The table below is a com
 | Security assessments | `security_http_assess`, `security_headers_inspect`, `security_web_config`, `security_exposed_config`, `security_sensitive_files`, `security_cookies_inspect`, `security_cors_inspect`, `security_endpoints_assess`, `security_findings_report`, `security_tls_check`, `security_dns_inspect`, `security_dependencies_check` (`security.assess`) |
 | System | `system_runtime`, `system_memory`, `system_tools`, `system_processes`, `system_workspaces`, `system_connectivity`, `system_mcp_health`, `system_dependencies`, `system_events`, `system_report` (`system.inspect`) |
 | Self-test | `pentest_self` (`pentest.self`) |
+| Seeker | `seeker` (no permission); `seeker_geo`, `seeker_link_create`, `seeker_link_status`, `seeker_site_publish`, `seeker_site_update`, `seeker_link_list` (`web.inspect`) |
+| Lab | `lab_fingerprint_publish`, `lab_fingerprint_status`, `lab_fingerprint_list`, `lab_phish_publish`, `lab_phish_status`, `lab_phish_list` (`web.inspect`) |
 
-In one line: workspace tools inspect/read/write confined files; project tools inspect package/TS/env/imports; git tools read or (opt-in) commit/sync; developer tools run allowlisted commands and managed dev servers; web target tools assess configured sites with stored sessions; web diagnostics make bounded requests to authorized hosts; security tools classify live findings; system tools report real local state; `pentest_self` exercises a throwaway instance of this server. See §12 for the enforcement boundaries.
+In one line: workspace tools inspect/read/write confined files; project tools inspect package/TS/env/imports; git tools read or (opt-in) commit/sync; developer tools run allowlisted commands and managed dev servers; web target tools assess configured sites with stored sessions; web diagnostics make bounded requests to authorized hosts; security tools classify live findings; system tools report real local state; seeker tools create shareable consent pages with editable headers/nav/theme; `pentest_self` exercises a throwaway instance of this server. See §12 for the enforcement boundaries.
 
-### 11.1 Website Security Assessment (Optional, Non-Destructive)
+### 11.1 Seeker Sites & Consent Links
+
+`seeker_site_publish` creates a shareable page whose header, nav, text, and theme can be edited without changing the public link. The page can optionally collect a bounded device summary and browser geolocation only after the visitor clicks and grants permission. Location is single-use; the edit key is separate from the share token and is never rendered on the public page. Data is in-memory and clears on restart.
+
+Full setup, field reference, endpoints, privacy notes, and a quick test path are in [docs/SEEKER.md](docs/SEEKER.md). Set `MCP_PUBLIC_BASE_URL` to an HTTPS tunnel/domain before sharing links; browser geolocation requires a secure context.
+
+### 11.2 Lab: Fingerprint & Phishing Simulation
+
+The `lab_*` tools are a separate, self-contained surface for learning how much a browser exposes and how a login simulation works. `lab_fingerprint_publish` reports client hints, screen, hardware, network, fonts, canvas/WebGL hashes, storage, and optional geolocation/media/sensors/behavior in three tiers. `lab_phish_publish` creates a generic login page that records **events and input lengths only** — credential values are never accepted or stored, and the page shows a visible simulation notice.
+
+Data is in-memory, links default to one hour (max 24 hours), and the phishing page is intended for your own devices or authorized awareness testing. See [docs/LAB.md](docs/LAB.md) for tiers, fields, endpoints, and a quick test path.
+
+### 11.3 Website Security Assessment (Optional, Non-Destructive)
 
 > **Authorization required.** Only add websites you own or have explicit written
 > permission to test. The tools perform passive configuration review and
@@ -710,7 +724,7 @@ For cookie-based forms protected by a hidden CSRF field, set `login.csrf`:
 
 `web_login` then performs one bounded GET to `sourcePath`, stores the returned cookies in the same client+target session, extracts one hidden input value (max 512 characters), and includes it with the configured credentials in the POST. If the field is missing, the login POST is not sent and the error code is `csrf_token_missing`. No token or dynamic value is accepted from tool arguments; the handshake consumes the target's normal rate limit for each request.
 
-### 11.2 Account Registration (Optional, One Account per Call)
+### 11.4 Account Registration (Optional, One Account per Call)
 
 `web_register` requires the separate `web.register` permission. It creates **exactly one** account per call through the configured `registration` endpoint and stores the credentials in `.mcp-accounts.json` (mode `0600`, git-ignored) so `web_login` can reuse them later:
 
@@ -747,7 +761,7 @@ Hard guardrails (not configurable from tool arguments):
 
 Use a dedicated low-privilege test account for `web_login`; avoid real customer/admin credentials. Only register accounts on sites you own or have explicit written permission to test.
 
-### 11.3 Self-Pentest Tool (`pentest_self`)
+### 11.5 Self-Pentest Tool (`pentest_self`)
 
 Grant the opt-in permission to a client (it is **not** in the default read-only set):
 

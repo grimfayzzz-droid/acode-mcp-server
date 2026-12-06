@@ -89,8 +89,11 @@ export function isForbiddenHostname(hostname: string): boolean {
  * Destination validation and safe DNS resolution shared by web diagnostics and
  * security assessments. Only explicitly authorized public hosts can be used.
  */
-/** Fixed public read-only service used for dependency vulnerability lookups. */
-export const TRUSTED_SERVICE_HOSTS: ReadonlySet<string> = new Set(['api.osv.dev']);
+/** Fixed public read-only services used by dedicated tools. */
+export const TRUSTED_SERVICE_HOSTS: ReadonlySet<string> = new Set([
+  'api.osv.dev',
+  'api.geoapify.com'
+]);
 
 export class DestinationPolicy {
   private readonly allowedHosts: ReadonlySet<string>;

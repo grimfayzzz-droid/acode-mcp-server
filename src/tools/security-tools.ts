@@ -1,6 +1,7 @@
 import type { McpServer, ServerContext } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolServices } from '../core/services.js';
+import { ActivePentest } from '../pentest/active.js';
 import { SecurityAssessments } from '../pentest/assessments.js';
 import { audited } from './tool-helpers.js';
 
@@ -87,6 +88,44 @@ export function registerSecurityTools(server: McpServer, runtime: ToolServices):
     const { workspace } = args as { workspace: string };
     return audited(meta(ctx, 'security_dependencies_check', undefined, workspace), () => assessments.dependencies(workspace));
   });
+
+  add(
+    'security_active_pentest',
+    'Active pentest (authorized, capped)',
+    'Runs an AUTHORIZED, CAPPED active test against your own allowlisted target. Modules: stress (controlled load), fuzz (non-destructive reflection/error-pattern probes), auth_rate (invalid-credential rate-limit probe). Requires confirmOwnership=true and an allowlisted target. No exploit payloads, no data corruption.',
+    z.object({
+      url: urlArg,
+      confirmOwnership: z.literal(true),
+      modules: z.array(z.enum(['stress', 'fuzz', 'auth_rate'])).min(1).max(3).optional(),
+      profile: z.enum(['light', 'balanced']).optional(),
+      loginPath: z.string().min(1).max(512).optional(),
+      usernameField: z.string().min(1).max(64).optional(),
+      passwordField: z.string().min(1).max(64).optional()
+    }),
+    async (args, ctx) => {
+      const input = args as {
+        url: string;
+        confirmOwnership: true;
+        modules?: Array<'stress' | 'fuzz' | 'auth_rate'>;
+        profile?: 'light' | 'balanced';
+        loginPath?: string;
+        usernameField?: string;
+        passwordField?: string;
+      };
+      return audited(meta(ctx, 'security_active_pentest', input.url), async () => {
+        const active = new ActivePentest(runtime);
+        return active.run({
+          url: input.url,
+          confirmOwnership: input.confirmOwnership,
+          ...(input.modules ? { modules: input.modules } : {}),
+          ...(input.profile ? { profile: input.profile } : {}),
+          ...(input.loginPath ? { loginPath: input.loginPath } : {}),
+          ...(input.usernameField ? { usernameField: input.usernameField } : {}),
+          ...(input.passwordField ? { passwordField: input.passwordField } : {})
+        });
+      });
+    }
+  );
 
   return registered;
 }

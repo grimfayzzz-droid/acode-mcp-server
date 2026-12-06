@@ -2,7 +2,7 @@
 
 This page enumerates the MCP tools registered by the current source tree. Tools are installed for each client by `src/core/services.ts` → `installAllTools()` and are filtered by that client's permissions **before registration**: a client without a permission does not see the tool in `tools/list` at all. The Command Center **Tools** view (`2`) shows the actual registry of the running process.
 
-The catalog currently defines **84 tools**:
+The catalog currently defines **97 tools**:
 
 | Group | Count | Permissions |
 | :--- | ---: | :--- |
@@ -14,6 +14,9 @@ The catalog currently defines **84 tools**:
 | Security assessments | 12 | `security.assess` |
 | System | 10 | `system.inspect` |
 | Self-test | 1 | `pentest.self` |
+| Connectivity | 1 | none (`seeker` is ungated) |
+| Seeker geolocation, consent & editable sites | 6 | `web.inspect` |
+| Lab fingerprint & phishing simulation | 6 | `web.inspect` |
 
 `database.inspect` appears in the permission vocabulary (`src/types/index.ts`) but no database tools are registered in this build. HTTP clients default to `filesystem.read`, `filesystem.search`, `project.inspect`; STDIO defaults are listed in `.env.example`. The legacy `MCP_BEARER_TOKEN` client is always read-only.
 
@@ -158,6 +161,40 @@ All values come from the live process, configured services, or bounded local fil
 | Tool | Permission | Inputs | What it does |
 | :--- | :--- | :--- | :--- |
 | `pentest_self` | `pentest.self` | `detail = 'summary'` (`summary` \| `full`) | Boots a temporary instance of this server on a random loopback port and runs the adversarial hardening suite against it. No URL/host/credential argument; limited to 3 runs per 10 minutes per client. |
+
+## 9. Connectivity (1)
+
+| Tool | Permission | Inputs | What it does |
+| :--- | :--- | :--- | :--- |
+| `seeker` | none | `message = 'ping'` (1–1000) | Echoes a short message with client id, session id, and timestamp. Read-only, no filesystem or network access; for MCP connectivity tests. |
+
+## 10. Seeker geolocation, consent & editable sites (6)
+
+| Tool | Permission | Inputs | What it does |
+| :--- | :--- | :--- | :--- |
+| `seeker_geo` | `web.inspect` | `address` (1–300) | Geocodes an address/text query through Geoapify and returns bounded coordinates, formatted address, and a `https://www.google.com/maps?q=...` link. Without `MCP_GEOAPIFY_API_KEY`, returns a Maps search link only. API key is server-side only; results are read-only and audited. |
+| `seeker_link_create` | `web.inspect` | `label?` (1–120), `pageTitle?` (1–80), `message?` (1–280), `buttonLabel?` (1–60), `ttlMs = 600000` (60s–1h) | Creates a short-lived `/seeker/<token>` link owned by this client. Optional fields customize the consent page text. The page always states that location is sent only after button click + browser permission. |
+| `seeker_link_status` | `web.inspect` | `token` (16–64 url-safe chars) | Returns `pending` or `completed` with coordinates, accuracy, capture time, optional device summary, and share/edit/map URLs. Only the creating client can read a result. |
+| `seeker_site_publish` | `web.inspect` | `label?` (1–120), `ttlMs = 86400000` (60s–7d), `site?` (header/nav/theme/device settings) | Publishes an editable seeker page with escaped plain-text fields, a validated hex accent color, and up to 8 nav items restricted to `http(s)`, root-relative, or `#` links. Returns `shareUrl` plus a private `editUrl`; the edit key is never shown on the public page or written to logs. |
+| `seeker_site_update` | `web.inspect` | `token` (16–64 url-safe chars), `site` (partial config) | Updates only the supplied header/nav/theme/device fields for a site owned by this client. The share URL stays the same and the edit key remains private. |
+| `seeker_link_list` | `web.inspect` | none | Lists every seeker link owned by this client with share/edit URLs, status, location, device summary, and Maps link. Intended for a terminal recap after configuration. |
+
+Public endpoints are token-capability only: `GET /seeker/<token>` renders the consent/result page, `POST /seeker/<token>/location` accepts coordinates (4 KB), and `POST /seeker/<token>/device` accepts the optional device summary (8 KB, only when `collectDeviceInfo` is enabled). The editor is `GET /seeker/<token>/edit?key=<editKey>` and saves through `POST /seeker/<token>/edit` (16 KB). Write endpoints have a per-address rate limit and use strict schema validation; all site text is escaped and nav URLs reject `javascript:` and protocol-relative escapes. Links are single-use for location, expire with the link, and clear on server shutdown.
+
+Set `MCP_PUBLIC_BASE_URL` (HTTPS tunnel/domain) so generated URLs are reachable from a phone; browser geolocation requires a secure context (`127.0.0.1`/localhost or HTTPS). After publish/update and whenever location/device data arrives, the server logs a terminal-ready recap with the share URL, Maps link, and collected summary. Intended for your own device or explicitly authorized pentest targets.
+
+## 11. Lab fingerprint & phishing simulation (6)
+
+| Tool | Permission | Inputs | What it does |
+| :--- | :--- | :--- | :--- |
+| `lab_fingerprint_publish` | `web.inspect` | `label?` (1–120), `ttlMs = 3600000` (60s–24h) | Creates a short-lived `/lab/fp/<token>` page that reports browser-exposed data in three tiers: tier 1 automatic (UA/UA-CH, screen, hardware, network, fonts, canvas/WebGL hashes, storage, voices), tier 2 on click/permission (geolocation, media devices, audio fingerprint, local WebRTC candidates, sensors), tier 3 behavior (keystroke timing, mouse, clicks, scroll, touch). Use only on your own devices. |
+| `lab_fingerprint_status` | `web.inspect` | `token` (16–64 url-safe chars) | Returns collected tiers plus server-side request metadata for one page owned by this client. |
+| `lab_fingerprint_list` | `web.inspect` | none | Lists every fingerprint page owned by this client with status and URLs. |
+| `lab_phish_publish` | `web.inspect` | `label?` (1–120), `ttlMs = 3600000` (60s–24h), `page?` (brand/headline/labels/success copy/accent/theme) | Creates a generic, realistic-looking login page at `/lab/phish/<token>` with a visible simulation notice. It records opened/clicked/submitted events and input **lengths** only; credential values are never accepted or stored. |
+| `lab_phish_status` | `web.inspect` | `token` (16–64 url-safe chars) | Returns events, input lengths, device summaries, and server metadata for one simulation owned by this client. No credential values exist to return. |
+| `lab_phish_list` | `web.inspect` | none | Lists every simulation owned by this client with event counts and URLs. |
+
+Public endpoints: `GET /lab/fp/<token>`, `POST /lab/fp/<token>/data` (96 KB), `GET /lab/phish/<token>`, `GET /lab/phish/<token>/success`, `POST /lab/phish/<token>/event` (32 KB). Tokens are capabilities, records are client-scoped, in-memory, and cleared on shutdown. Lab data is separate from seeker. See [LAB.md](LAB.md) for the field list and safety boundary.
 
 ## Enforcement boundaries
 
