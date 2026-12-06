@@ -2,7 +2,7 @@
 
 This page enumerates the MCP tools registered by the current source tree. Tools are installed for each client by `src/core/services.ts` → `installAllTools()` and are filtered by that client's permissions **before registration**: a client without a permission does not see the tool in `tools/list` at all. The Command Center **Tools** view (`2`) shows the actual registry of the running process.
 
-The catalog currently defines **97 tools**:
+The catalog currently defines **98 tools**:
 
 | Group | Count | Permissions |
 | :--- | ---: | :--- |
@@ -11,7 +11,7 @@ The catalog currently defines **97 tools**:
 | Developer commands & processes | 13 | `terminal.execute`, `filesystem.read`, `system.inspect` |
 | Web targets | 9 | `web.inspect`, `web.session`, `web.register` |
 | Web diagnostics | 15 | `web.diagnostics` |
-| Security assessments | 12 | `security.assess` |
+| Security assessments | 13 | `security.assess` |
 | System | 10 | `system.inspect` |
 | Self-test | 1 | `pentest.self` |
 | Connectivity | 1 | none (`seeker` is ungated) |
@@ -120,7 +120,7 @@ All perform real, bounded requests or DNS/TCP checks against authorized destinat
 | `json_validate` | `web.diagnostics` | `url` | Fetches and validates JSON, reporting root type/top-level keys or parse error. |
 | `web_connectivity` | `web.diagnostics` | `host`, `port = 443` | DNS resolution plus TCP connection attempt to an authorized host. |
 
-## 6. Security assessments (12)
+## 6. Security assessments (13)
 
 Read-only, severity-ranked findings; no exploit payload, credential, or arbitrary path argument is accepted.
 
@@ -138,6 +138,7 @@ Read-only, severity-ranked findings; no exploit payload, credential, or arbitrar
 | `security_tls_check` | `security.assess` | `host` | Certificate trust, protocol, and validity. |
 | `security_dns_inspect` | `security.assess` | `host` | DNS records with SPF policy characteristics. |
 | `security_dependencies_check` | `security.assess` | `workspace` | Queries OSV with installed npm versions from a workspace. |
+| `security_active_pentest` | `security.assess` | `url`, `confirmOwnership: true`, `modules?` (`stress` \| `fuzz` \| `auth_rate`), `profile?` (`light` \| `balanced`), `loginPath?`, `usernameField?`, `passwordField?` | Authorized, capped active test against an allowlisted target: controlled load, non-destructive reflection/error probes, and an invalid-credential rate-limit probe. Requires `confirmOwnership: true`; no exploit payloads or data corruption. |
 
 ## 7. System (10)
 
